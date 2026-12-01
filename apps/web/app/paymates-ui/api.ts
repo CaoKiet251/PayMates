@@ -1,0 +1,147 @@
+export interface AuthCredentials {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+}
+
+const API_PREFIX = "/api/v1";
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, allowRefresh = true): Promise<T> {
+  const accessToken = window.localStorage.getItem("paymates_access_token");
+  const headers = new Headers(init.headers);
+  if (!(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+
+  const response = await fetch(`${API_PREFIX}${path}`, { ...init, headers });
+  const body = (await response.json().catch(() => null)) as T & { message?: string } | null;
+  if (response.status === 401 && allowRefresh && path !== "/auth/refresh") {
+    const refreshToken = window.localStorage.getItem("paymates_refresh_token");
+    if (refreshToken) {
+      try {
+        const refreshed = await request<{ accessToken: string; refreshToken: string }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refreshToken }) }, false);
+        window.localStorage.setItem("paymates_access_token", refreshed.accessToken);
+        window.localStorage.setItem("paymates_refresh_token", refreshed.refreshToken);
+        return request<T>(path, init, false);
+      } catch {
+        // Preserve the original 401 when the refresh session is also invalid.
+      }
+    }
+  }
+  if (!response.ok) throw new ApiError(body?.message || `API request failed (${response.status})`, response.status);
+  return body as T;
+}
+
+export const paymatesApi = {
+  login(credentials: AuthCredentials) {
+    return request<{ accessToken: string; refreshToken: string; person: ApiPerson }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(credentials),
+    });
+  },
+  register(input: AuthCredentials & { displayName: string; acceptedTerms: boolean; termsVersion?: string }) {
+    return request<{ accessToken: string; refreshToken: string; person: ApiPerson }>("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  logout(refreshToken?: string) {
+    return request<void>("/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken }) });
+  },
+  refresh(refreshToken: string) {
+    return request<{ accessToken: string; refreshToken: string }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refreshToken }) }, false);
+  },
+  me() { return request<{ person: ApiPerson }>("/me"); },
+  people() { return request<{ items: ApiPerson[] }>("/people"); },
+  groups() { return request<{ items: ApiGroup[] }>("/groups"); },
+  createGroup(input: { name: string; description?: string; emoji?: string; memberNames: string[] }) {
+    return request<ApiGroup>("/groups", { method: "POST", body: JSON.stringify(input) });
+  },
+  activities() { return request<{ items: ApiActivity[] }>("/activities"); },
+  createActivity(input: { title: string; description?: string; groupId?: string; personIds: string[]; startsAt?: string; receipts?: unknown[]; clientRequestId?: string }) {
+    return request<{ id: string } & ApiActivity>("/activities", { method: "POST", body: JSON.stringify(input) });
+  },
+  updateActivity(id: string, input: Record<string, unknown>) {
+    return request<{ id: string } & ApiActivity>(`/activities/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  activity(id: string) { return request<ApiActivityDetail>(`/activities/${id}`); },
+  summary(id: string) { return request<ApiSummary>(`/activities/${id}/summary`); },
+  createReceipt(activityId: string, input: Record<string, unknown>) {
+    return request<ApiReceipt>(`/activities/${activityId}/receipts`, { method: "POST", body: JSON.stringify(input) });
+  },
+  transcribe(audio: Blob, fileName = "recording.webm") {
+    const form = new FormData();
+    form.append("audio", audio, fileName);
+    form.append("language", "vi");
+    return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form });
+  },
+  parseActivity(input: { prompt: string; groupId?: string; selectedMemberNames?: string[] }) {
+    return request<ApiActivityDraft>("/ai/parse-activity", { method: "POST", body: JSON.stringify(input) });
+  },
+  ocrReceipt(image: File) {
+    const form = new FormData();
+    form.append("image", image, image.name);
+    return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form });
+  },
+  parseReceiptText(transcript: string) {
+    return request<ApiReceiptDraft>("/ai/parse-receipt-text", { method: "POST", body: JSON.stringify({ transcript }) });
+  },
+  splitItems(input: { instruction: string; items: unknown[]; members: unknown[] }) {
+    return request<{ allocations: Array<{ itemId: string; participantIds: string[] }>; warnings: string[] }>("/ai/split-items", { method: "POST", body: JSON.stringify(input) });
+  },
+  updateReceipt(id: string, input: Record<string, unknown>) {
+    return request<ApiReceipt>(`/receipts/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  updateGroup(id: string, input: Record<string, unknown>) {
+    return request<ApiGroup>(`/groups/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  createPerson(input: { displayName: string; phone?: string; bank?: string; accountNumber?: string; accountHolder?: string }) {
+    return request<ApiPerson>("/people", { method: "POST", body: JSON.stringify(input) });
+  },
+  updatePerson(id: string, input: Record<string, unknown>) {
+    return request<ApiPerson>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+  },
+  repay(settlementId: string) {
+    return request<ApiSettlement>(`/settlements/${settlementId}/repayments`, { method: "POST", body: "{}" });
+  },
+  sendZaloReminder(input: { activityId: string; memberId: string; text: string }) {
+    return request<{ ok: boolean; memberId: string }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
+  },
+};
+
+export interface ApiPerson { id: string; name: string; displayName: string; email?: string | null; phone?: string | null; bank?: string | null; accountNumber?: string | null; accountHolder?: string | null; }
+export interface ApiMember extends ApiPerson { personId: string; initials: string; role: string; status: string; }
+export interface ApiGroup { id: string; name: string; description?: string | null; emoji?: string | null; memberCount: number; memberNames: string[]; members: ApiPerson[]; }
+export interface ApiReceipt { id: string; code: string; title: string; merchantName?: string | null; amount: number; status: string; imageUrl?: string | null; payerId: string; payerName: string; participantIds: string[]; items: Array<{ id: string; name: string; amount: number; participantIds: string[] }>; }
+export interface ApiActivity { id: string; title: string; description?: string | null; status: string; startsAt?: string | null; totalCost: number; organizer: ApiPerson; totalMembers: number; members: ApiMember[]; invoiceCount: number; }
+export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; invoices: ApiReceipt[]; }
+export interface ApiSummary { activityId: string; totalCost: number; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
+export interface ApiSettlement { id: string; debtorId: string; creditorId: string; amount: number; status: string; paidAt?: string | null; }
+export interface ApiReceiptDraft {
+  title: string;
+  merchantName?: string | null;
+  code?: string | null;
+  purchasedAt?: string | null;
+  amount: number;
+  items: Array<{ name: string; amount: number }>;
+  warnings: string[];
+}
+export interface ApiActivityDraft {
+  title: string;
+  description?: string;
+  startsAt?: string | null;
+  groupName?: string;
+  dateRange?: string;
+  icon?: string;
+  status?: string;
+  summaryTitle?: string;
+  summaryDescription?: string;
+  members: Array<{ name: string; personId?: string | null }>;
+  receipts: Array<{ title: string; merchantName?: string | null; amount: number; payerName?: string | null; participantNames: string[]; items: Array<{ name: string; amount: number; participantNames: string[] }> }>;
+  warnings: string[];
+}

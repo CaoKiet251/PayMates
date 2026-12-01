@@ -1,0 +1,87 @@
+name: paymates
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-paymates}
+      POSTGRES_USER: ${POSTGRES_USER:-paymates}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paymates}
+    ports:
+      - "5432:5432"
+    volumes:
+      - paymates-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    working_dir: /app
+    command: ["npm", "run", "prisma:migrate:deploy", "--workspace", "@paymates/api"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paymates}:${POSTGRES_PASSWORD:-paymates}@postgres:5432/${POSTGRES_DB:-paymates}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-paymates}:${POSTGRES_PASSWORD:-paymates}@postgres:5432/${POSTGRES_DB:-paymates}?schema=public
+    ports:
+      - "3001:3001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:3001
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:3001
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  localstack:
+    image: localstack/localstack:latest
+    profiles: ["aws"]
+    environment:
+      SERVICES: s3,secretsmanager
+      AWS_DEFAULT_REGION: ${AWS_REGION:-ap-southeast-1}
+      DEBUG: ${LOCALSTACK_DEBUG:-0}
+      PAYMATES_DOCUMENT_BUCKET: ${DOCUMENT_BUCKET:-paymates-documents}
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack-data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./infra/localstack/init-aws.sh:/etc/localstack/init/ready.d/10-paymates.sh:ro
+
+volumes:
+  paymates-postgres-data:
+  localstack-data:

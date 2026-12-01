@@ -1,0 +1,38 @@
+{
+  "name": "@paymates/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "npm run prisma:generate && tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "npm run prisma:generate && tsc -p tsconfig.json --noEmit",
+    "prisma:generate": "prisma generate --config prisma7.config.ts",
+    "prisma:migrate:dev": "prisma migrate dev --name foundation --config prisma7.config.ts",
+    "prisma:migrate:deploy": "prisma migrate deploy --config prisma7.config.ts",
+    "db:seed": "tsx src/seed.ts",
+    "prisma:validate": "prisma validate --config prisma7.config.ts",
+    "prisma:format": "prisma format --schema prisma/schema.prisma"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.0",
+    "@hono/zod-openapi": "^1.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "dotenv": "^16.4.7",
+    "hono": "^4.9.0",
+    "pg": "^8.16.3",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.5",
+    "prisma": "7.10.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

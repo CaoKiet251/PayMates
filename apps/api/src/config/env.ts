@@ -1,0 +1,24 @@
+import dotenv from "dotenv";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+// Node does not load .env files by itself. Load the package file first and
+// then fall back to the monorepo root for the documented local setup.
+dotenv.config({ path: resolve(packageRoot, ".env") });
+dotenv.config({ path: resolve(packageRoot, "../../.env") });
+
+const EnvironmentSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  HOST: z.string().default("0.0.0.0"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_LLM_MODEL: z.string().default("gpt-6-luna"),
+  OPENAI_TRANSCRIBE_MODEL: z.string().default("gpt-transcribe"),
+  OPENAI_MAX_AUDIO_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024)
+});
+
+export const env = EnvironmentSchema.parse(process.env);

@@ -1,0 +1,6 @@
+{
+  "name": "PayMates Emerald Ledger",
+  "description": "Minh bạch hóa đơn, chia tiền nhóm và quyết toán VietQR tức thì cho chuyến đi và sự kiện.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

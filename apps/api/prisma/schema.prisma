@@ -1,0 +1,253 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// The first migration keeps the foundational entities from the supplied ERD.
+// The remaining ERD entities can be added without replacing these relations.
+model Person {
+  id          String   @id @default(uuid()) @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(120)
+  accountKey  String?  @unique @map("account_key") @db.VarChar(255)
+  passwordHash String?  @map("password_hash") @db.VarChar(255)
+  phone       String?   @db.VarChar(32)
+  zaloChatId  String?   @unique @map("zalo_chat_id") @db.VarChar(128)
+  bankName    String?   @map("bank_name") @db.VarChar(80)
+  bankAccount String?   @map("bank_account") @db.VarChar(64)
+  bankHolder  String?   @map("bank_holder") @db.VarChar(160)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  ownedGroups         SavedGroup[]      @relation("SavedGroupOwner")
+  groupMemberships    GroupMember[]
+  organizedActivities Activity[]        @relation("ActivityOrganizer")
+  activityMemberships ActivityMember[]
+  authSessions        AuthSession[]
+  termsAcceptances    TermsAcceptance[]
+  paymentMethods      PaymentMethod[]
+  paidReceipts        Receipt[]         @relation("ReceiptPayer")
+  receiptParticipants ReceiptParticipant[]
+  receiptItemParticipants ReceiptItemParticipant[]
+  debtorSettlements  Settlement[]      @relation("SettlementDebtor")
+  creditorSettlements Settlement[]     @relation("SettlementCreditor")
+  activityEvents      ActivityEvent[]
+
+  @@map("person")
+}
+
+model SavedGroup {
+  id            String    @id @default(uuid()) @db.Uuid
+  ownerPersonId String    @map("owner_person_id") @db.Uuid
+  name          String    @db.VarChar(160)
+  description   String?
+  emoji         String?   @db.VarChar(16)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt    DateTime? @map("archived_at") @db.Timestamptz(3)
+
+  owner      Person        @relation("SavedGroupOwner", fields: [ownerPersonId], references: [id], onDelete: Restrict)
+  members    GroupMember[]
+  activities Activity[]
+
+  @@index([ownerPersonId])
+  @@map("saved_group")
+}
+
+model GroupMember {
+  groupId  String    @map("group_id") @db.Uuid
+  personId String    @map("person_id") @db.Uuid
+  role     String    @db.VarChar(16)
+  joinedAt DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt   DateTime? @map("left_at") @db.Timestamptz(3)
+
+  group  SavedGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  person Person     @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, personId])
+  @@index([personId])
+  @@map("group_member")
+}
+
+model Activity {
+  id                String    @id @default(uuid()) @db.Uuid
+  savedGroupId      String?   @map("saved_group_id") @db.Uuid
+  organizerPersonId String    @map("organizer_person_id") @db.Uuid
+  title             String    @db.VarChar(160)
+  description       String?
+  startsAt          DateTime? @map("starts_at") @db.Timestamptz(3)
+  defaultDueAt      DateTime? @map("default_due_at") @db.Timestamptz(3)
+  status            String    @default("DRAFT") @db.VarChar(16)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  closedAt          DateTime? @map("closed_at") @db.Timestamptz(3)
+  bankName          String?   @map("bank_name") @db.VarChar(80)
+  bankAccount       String?   @map("bank_account") @db.VarChar(64)
+  bankHolder        String?   @map("bank_holder") @db.VarChar(160)
+
+  savedGroup SavedGroup?      @relation(fields: [savedGroupId], references: [id], onDelete: SetNull)
+  organizer  Person           @relation("ActivityOrganizer", fields: [organizerPersonId], references: [id], onDelete: Restrict)
+  members    ActivityMember[]
+  receipts   Receipt[]
+  settlements Settlement[]
+  events     ActivityEvent[]
+
+  @@index([organizerPersonId])
+  @@index([savedGroupId])
+  @@map("activity")
+}
+
+model ActivityMember {
+  id         String    @id @default(uuid()) @db.Uuid
+  activityId String    @map("activity_id") @db.Uuid
+  personId   String    @map("person_id") @db.Uuid
+  role       String    @db.VarChar(16)
+  status     String    @default("ACTIVE") @db.VarChar(16)
+  addedAt    DateTime  @default(now()) @map("added_at") @db.Timestamptz(3)
+  removedAt  DateTime? @map("removed_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  person   Person   @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, personId])
+  @@index([personId])
+  @@map("activity_member")
+}
+
+model AuthSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  personId         String    @map("person_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.Char(64)
+  rememberMe       Boolean   @default(false) @map("remember_me")
+  issuedAt         DateTime  @default(now()) @map("issued_at") @db.Timestamptz(3)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  lastRefreshedAt  DateTime? @map("last_refreshed_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([personId])
+  @@map("auth_session")
+}
+
+model TermsAcceptance {
+  id           String   @id @default(uuid()) @db.Uuid
+  personId     String   @map("person_id") @db.Uuid
+  termsVersion String   @map("terms_version") @db.VarChar(64)
+  acceptedAt   DateTime @default(now()) @map("accepted_at") @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, termsVersion])
+  @@map("terms_acceptance")
+}
+
+model PaymentMethod {
+  id            String   @id @default(uuid()) @db.Uuid
+  personId      String   @map("person_id") @db.Uuid
+  bankName      String   @map("bank_name") @db.VarChar(80)
+  accountNumber String   @map("account_number") @db.VarChar(64)
+  accountHolder String   @map("account_holder") @db.VarChar(160)
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([personId])
+  @@map("payment_method")
+}
+
+model Receipt {
+  id             String   @id @default(uuid()) @db.Uuid
+  activityId     String   @map("activity_id") @db.Uuid
+  payerId        String   @map("payer_id") @db.Uuid
+  code           String   @db.VarChar(32)
+  title          String   @db.VarChar(160)
+  merchantName   String?  @map("merchant_name") @db.VarChar(160)
+  amount         Int
+  status         String   @default("APPROVED") @db.VarChar(24)
+  imageUrl       String?  @map("image_url")
+  note           String?
+  purchasedAt    DateTime? @map("purchased_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  activity    Activity             @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  payer       Person               @relation("ReceiptPayer", fields: [payerId], references: [id], onDelete: Restrict)
+  participants ReceiptParticipant[]
+  items       ReceiptItem[]
+
+  @@unique([activityId, code])
+  @@index([activityId])
+  @@map("receipt")
+}
+
+model ReceiptParticipant {
+  receiptId String @map("receipt_id") @db.Uuid
+  personId  String @map("person_id") @db.Uuid
+
+  receipt Receipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([receiptId, personId])
+  @@map("receipt_participant")
+}
+
+model ReceiptItem {
+  id        String @id @default(uuid()) @db.Uuid
+  receiptId String @map("receipt_id") @db.Uuid
+  name      String @db.VarChar(160)
+  amount    Int
+
+  receipt      Receipt                 @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  participants ReceiptItemParticipant[]
+
+  @@index([receiptId])
+  @@map("receipt_item")
+}
+
+model ReceiptItemParticipant {
+  itemId   String @map("item_id") @db.Uuid
+  personId String @map("person_id") @db.Uuid
+
+  item   ReceiptItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  person Person      @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([itemId, personId])
+  @@map("receipt_item_participant")
+}
+
+model Settlement {
+  id         String    @id @default(uuid()) @db.Uuid
+  activityId String    @map("activity_id") @db.Uuid
+  debtorId   String    @map("debtor_id") @db.Uuid
+  creditorId String    @map("creditor_id") @db.Uuid
+  amount     Int
+  status     String    @default("PENDING") @db.VarChar(24)
+  paidAt     DateTime? @map("paid_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  debtor   Person   @relation("SettlementDebtor", fields: [debtorId], references: [id], onDelete: Restrict)
+  creditor Person   @relation("SettlementCreditor", fields: [creditorId], references: [id], onDelete: Restrict)
+
+  @@index([activityId])
+  @@map("settlement")
+}
+
+model ActivityEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  activityId String   @map("activity_id") @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  type       String   @db.VarChar(40)
+  payload    Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  actor    Person   @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([activityId, createdAt])
+  @@map("activity_event")
+}

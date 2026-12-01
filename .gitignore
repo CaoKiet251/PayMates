@@ -1,0 +1,22 @@
+node_modules/
+.pnpm-store/
+.corepack/
+.pnpm-bin/
+.next/
+dist/
+*.tsbuildinfo
+prisma/generated/
+apps/api/prisma/generated/
+apps/api/src/generated/
+
+.env
+.env.*
+!.env.example
+apps/*/.env.local
+
+coverage/
+.DS_Store
+*.log
+
+# Local Docker/Compose state
+docker-data/

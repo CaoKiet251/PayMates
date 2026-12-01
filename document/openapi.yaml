@@ -1,0 +1,3948 @@
+openapi: 3.1.0
+info:
+  title: PayMates API
+  version: 0.2.0
+  description: Hợp đồng MVP đề xuất. API quản lý thuộc trưởng nhóm xác thực. Tiền là số nguyên VND. Mọi thao tác
+    AI tạo đề xuất để người có quyền duyệt.
+servers:
+- url: /api/v1
+  description: Đường dẫn tương đối
+security:
+- bearerAuth: []
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      tags:
+      - Hệ thống
+      summary: Kiểm tra API đang chạy
+      security: []
+      responses:
+        '200':
+          description: API đang hoạt động
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  service:
+                    type: string
+                    const: api
+                required:
+                - status
+                - service
+  /readyz:
+    get:
+      operationId: getReadyz
+      tags:
+      - Hệ thống
+      summary: Kiểm tra API và PostgreSQL đã sẵn sàng
+      security: []
+      responses:
+        '200':
+          description: API kết nối được PostgreSQL
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  service:
+                    type: string
+                    const: api
+                  database:
+                    type: string
+                    const: up
+                required:
+                - status
+                - service
+                - database
+        '503':
+          description: PostgreSQL chưa sẵn sàng
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  status:
+                    type: string
+                    const: not_ready
+                  service:
+                    type: string
+                    const: api
+                  database:
+                    type: string
+                    const: down
+                required:
+                - status
+                - service
+                - database
+  /auth/terms/current:
+    get:
+      operationId: getCurrentTerms
+      tags:
+      - Tài khoản
+      summary: Lấy phiên bản điều khoản đăng ký
+      description: Dùng version và nội dung hiện hành cho ô chấp thuận trên màn đăng ký.
+      security: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentTerms'
+              example:
+                version: 2026-11-demo
+                summary: Điều khoản minh họa về phân bổ công nợ và bảo mật danh tính thành viên.
+                termsUrl: https://paymates.example.test/terms
+        '503':
+          description: Điều khoản tạm thời chưa khả dụng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/register:
+    post:
+      operationId: registerOrganizer
+      tags:
+      - Tài khoản
+      summary: Đăng ký trưởng nhóm
+      description: Đăng ký trưởng nhóm bằng tên hiển thị, email và mật khẩu. Kiểm tra acceptedTerms=true và termsVersion
+        hiện hành. Ghi danh tính và lần chấp thuận trước khi phát hành phiên thường. Trả 409 nếu điều khoản đổi
+        hoặc email đã tồn tại. Triển khai kiểm tra nguồn của yêu cầu trên luồng cookie.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+          headers:
+            Set-Cookie:
+              description: Cookie paymates_refresh có HttpOnly, Secure, SameSite=Lax và Path=/api/v1/auth. Khi
+                rememberMe=true, Max-Age phản ánh thời gian phiên còn lại. Phiên thường dùng cookie theo phiên
+                trình duyệt.
+              schema:
+                type: string
+            Cache-Control:
+              description: Không lưu phản hồi chứa thông tin phiên.
+              schema:
+                type: string
+                const: no-store
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: TERMS_VERSION_OUTDATED
+                message: Điều khoản đã đổi. Vui lòng xem lại phiên bản hiện hành.
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInput'
+            example:
+              email: organizer@example.test
+              password: example-only-2026
+              displayName: Trưởng nhóm mẫu
+              acceptedTerms: true
+              termsVersion: 2026-11-demo
+  /auth/login:
+    post:
+      operationId: loginOrganizer
+      tags:
+      - Tài khoản
+      summary: Đăng nhập trưởng nhóm
+      description: Đăng nhập trưởng nhóm bằng email và mật khẩu. rememberMe mặc định false. Khi được chọn, phiên
+        có thể mở lại sau khi đóng trình duyệt cho tới khi hết hạn hoặc bị thu hồi. Triển khai kiểm tra nguồn
+        của yêu cầu trên luồng cookie.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              example:
+                accessToken: synthetic-demo-example
+                tokenType: Bearer
+                expiresInSeconds: 900
+                personId: 00000000-0000-4000-8000-000000000021
+                sessionId: 00000000-0000-4000-8000-000000000101
+                sessionExpiresAt: '2026-12-30T12:00:00Z'
+                rememberMe: true
+          headers:
+            Set-Cookie:
+              description: Cookie paymates_refresh có HttpOnly, Secure, SameSite=Lax và Path=/api/v1/auth. Khi
+                rememberMe=true, Max-Age phản ánh thời gian phiên còn lại. Phiên thường dùng cookie theo phiên
+                trình duyệt.
+              schema:
+                type: string
+            Cache-Control:
+              description: Không lưu phản hồi chứa thông tin phiên.
+              schema:
+                type: string
+                const: no-store
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthInput'
+            examples:
+              loginWithoutRemember:
+                value:
+                  email: organizer@example.test
+                  password: example-only-2026
+                  rememberMe: false
+              loginRemembered:
+                value:
+                  email: organizer@example.test
+                  password: example-only-2026
+                  rememberMe: true
+  /auth/refresh:
+    post:
+      operationId: refreshOrganizerSession
+      tags:
+      - Tài khoản
+      summary: Làm mới phiên trưởng nhóm
+      description: Dùng cookie làm mới hợp lệ. Thay token làm mới trong một giao dịch và giữ hạn chót của phiên.
+        Trả 401 nếu cookie hết hạn, không hợp lệ hoặc phiên bị thu hồi. Triển khai kiểm tra nguồn của yêu cầu
+        trên luồng cookie.
+      security:
+      - refreshSession: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+          headers:
+            Set-Cookie:
+              description: Cookie paymates_refresh có HttpOnly, Secure, SameSite=Lax và Path=/api/v1/auth. Khi
+                rememberMe=true, Max-Age phản ánh thời gian phiên còn lại. Phiên thường dùng cookie theo phiên
+                trình duyệt.
+              schema:
+                type: string
+            Cache-Control:
+              description: Không lưu phản hồi chứa thông tin phiên.
+              schema:
+                type: string
+                const: no-store
+        '401':
+          description: Phiên hết hạn hoặc không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/logout:
+    post:
+      operationId: logoutOrganizer
+      tags:
+      - Tài khoản
+      summary: Đăng xuất trưởng nhóm
+      description: Thu hồi phiên hiện tại nếu xác thực được qua cookie hoặc bearer. Xóa cookie cả khi phiên trước
+        đã hết hạn. Yêu cầu cùng nguồn với giao diện. Triển khai kiểm tra nguồn của yêu cầu trên luồng cookie.
+      security:
+      - refreshSession: []
+      - bearerAuth: []
+      - {}
+      responses:
+        '204':
+          description: Phiên đã kết thúc hoặc đã hết hạn
+          headers:
+            Set-Cookie:
+              description: Xóa cookie paymates_refresh bằng Max-Age=0 và đúng Path của cookie ban đầu.
+              schema:
+                type: string
+  /groups:
+    get:
+      operationId: listGroups
+      tags:
+      - Hoạt động
+      summary: Liệt kê nhóm do tài khoản quản lý
+      description: Liệt kê nhóm do tài khoản quản lý.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Group'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+    post:
+      operationId: createGroup
+      tags:
+      - Hoạt động
+      summary: Lưu danh sách dùng lại
+      description: Lưu danh sách dùng lại. Chỉ tham chiếu person thuộc phạm vi được quản lý.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupInput'
+  /ai-drafts:
+    post:
+      operationId: createActivityDraft
+      tags:
+      - Hoạt động
+      summary: Đề xuất tên, thành viên và người có thể thanh toán
+      description: Đề xuất tên, thành viên và người có thể thanh toán. Chưa tạo hoạt động chính thức.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupDraft'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dịch vụ tạm thời chưa khả dụng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupInput'
+  /ai-drafts/{draftId}:
+    get:
+      operationId: getActivityDraft
+      tags:
+      - Hoạt động
+      summary: Mở lại đề xuất tạo hoạt động thuộc người yêu cầu
+      description: Mở lại đề xuất tạo hoạt động thuộc người yêu cầu.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupDraft'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: answerActivityDraft
+      tags:
+      - Hoạt động
+      summary: Trả lời theo phiên bản nháp
+      description: Trả lời theo phiên bản nháp. Không tự tạo hoạt động.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupDraft'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupUpdate'
+  /activities:
+    get:
+      operationId: listActivities
+      tags:
+      - Hoạt động
+      summary: Liệt kê hoạt động do trưởng nhóm quản lý
+      description: Liệt kê hoạt động do trưởng nhóm quản lý.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Activity'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+    post:
+      operationId: createActivity
+      tags:
+      - Hoạt động
+      summary: Tạo hoạt động từ thông tin đã xác nhận
+      description: Tạo hoạt động từ thông tin đã xác nhận. Ghép ID có sẵn hoặc tạo person nội bộ từ tên; thêm
+        trưởng nhóm với vai trò organizer.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activity'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActivityInput'
+  /activities/{activityId}:
+    get:
+      operationId: getActivity
+      tags:
+      - Hoạt động
+      summary: Lấy hoạt động và danh sách thành viên
+      description: Lấy hoạt động và danh sách thành viên.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Activity'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /activities/{activityId}/members:
+    post:
+      operationId: addActivityMember
+      tags:
+      - Hoạt động
+      summary: Thêm thành viên bằng personId có quyền dùng hoặc bằng tên
+      description: Thêm thành viên bằng personId có quyền dùng hoặc bằng tên. Thành viên không phải tạo tài khoản.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberInput'
+  /activities/{activityId}/receipts:
+    post:
+      operationId: uploadReceipt
+      tags:
+      - Chứng từ
+      summary: Tải JPEG, PNG hoặc WebP tối đa 10 MiB
+      description: Tải JPEG, PNG hoặc WebP tối đa 10 MiB. Trả kết quả ngay hoặc trạng thái processing để FE lấy
+        lại sau.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Tệp vượt giới hạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Định dạng tệp chưa hỗ trợ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dịch vụ tạm thời chưa khả dụng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '202':
+          description: Đã nhận, đang xử lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ReceiptFile'
+    get:
+      operationId: listReceipts
+      tags:
+      - Chứng từ
+      summary: Lấy chứng từ của hoạt động để mở lại sau khi thoát
+      description: Lấy chứng từ của hoạt động để mở lại sau khi thoát.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Receipt'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+  /receipts/{receiptId}:
+    get:
+      operationId: getReceipt
+      tags:
+      - Chứng từ
+      summary: Lấy trạng thái OCR theo ID chứng từ
+      description: Lấy trạng thái OCR theo ID chứng từ.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: receiptId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: reviewReceipt
+      tags:
+      - Chứng từ
+      summary: Chấp nhận hoặc từ chối kết quả đọc
+      description: Chấp nhận hoặc từ chối kết quả đọc. Ảnh nghi trùng cần xác nhận chủ đích. Nếu gắn khoản chi,
+        khoản chi phải cùng hoạt động.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: receiptId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptReview'
+  /activities/{activityId}/expenses:
+    post:
+      operationId: createExpense
+      tags:
+      - Chứng từ
+      summary: Tạo khoản chi từ số tiền và người trả đã được kiểm tra
+      description: Tạo khoản chi từ số tiền và người trả đã được kiểm tra. Một khoản có một người trả; một hoạt
+        động có thể có nhiều người trả.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+    get:
+      operationId: listExpenses
+      tags:
+      - Chứng từ
+      summary: Lấy khoản chi đã nhập hoặc xác nhận cho hoạt động
+      description: Lấy khoản chi đã nhập hoặc xác nhận cho hoạt động.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Expense'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+  /expenses/{expenseId}:
+    patch:
+      operationId: updateExpense
+      tags:
+      - Chứng từ
+      summary: Lưu lại đầy đủ dữ liệu khoản chưa bị khóa bởi bảng đã duyệt
+      description: Lưu lại đầy đủ dữ liệu khoản chưa bị khóa bởi bảng đã duyệt.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: expenseId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseInput'
+  /activities/{activityId}/split-drafts:
+    post:
+      operationId: createSplitDraft
+      tags:
+      - Bảng chia
+      summary: Tạo bản nháp từ khoản chi và chỉ dẫn
+      description: Tạo bản nháp từ khoản chi và chỉ dẫn. AI đề xuất người chịu phí, BE tính tiền. Trường hợp cần
+        hỏi lại là kết quả nghiệp vụ bình thường.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitDraft'
+              examples:
+                canHoiLai:
+                  value:
+                    id: 00000000-0000-4000-8000-000000000011
+                    activityId: 00000000-0000-4000-8000-000000000010
+                    revision: 1
+                    status: needs_clarification
+                    rows:
+                    - expenseId: 00000000-0000-4000-8000-000000000012
+                      payerMemberId: 00000000-0000-4000-8000-000000000001
+                      amountVnd: 660000
+                      participantIds:
+                      - 00000000-0000-4000-8000-000000000001
+                      - 00000000-0000-4000-8000-000000000003
+                      - 00000000-0000-4000-8000-000000000004
+                      - 00000000-0000-4000-8000-000000000002
+                      shares:
+                      - memberId: 00000000-0000-4000-8000-000000000001
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000003
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000004
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000002
+                        amountVnd: 165000
+                    unresolvedExpenseIds:
+                    - 00000000-0000-4000-8000-000000000013
+                    questions:
+                    - id: 00000000-0000-4000-8000-000000000050
+                      fieldPath: expenses.00000000-0000-4000-8000-000000000013.participantIds
+                      prompt: Ngoài An, ai xem phim?
+                      optionMemberIds:
+                      - 00000000-0000-4000-8000-000000000002
+                      - 00000000-0000-4000-8000-000000000003
+                      - 00000000-0000-4000-8000-000000000004
+                    balances: []
+                coTheDuyet:
+                  value:
+                    id: 00000000-0000-4000-8000-000000000011
+                    activityId: 00000000-0000-4000-8000-000000000010
+                    revision: 2
+                    status: ready_for_review
+                    rows:
+                    - expenseId: 00000000-0000-4000-8000-000000000012
+                      payerMemberId: 00000000-0000-4000-8000-000000000001
+                      amountVnd: 660000
+                      participantIds:
+                      - 00000000-0000-4000-8000-000000000001
+                      - 00000000-0000-4000-8000-000000000003
+                      - 00000000-0000-4000-8000-000000000004
+                      - 00000000-0000-4000-8000-000000000002
+                      shares:
+                      - memberId: 00000000-0000-4000-8000-000000000001
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000003
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000004
+                        amountVnd: 165000
+                      - memberId: 00000000-0000-4000-8000-000000000002
+                        amountVnd: 165000
+                    - expenseId: 00000000-0000-4000-8000-000000000013
+                      payerMemberId: 00000000-0000-4000-8000-000000000002
+                      amountVnd: 90000
+                      participantIds:
+                      - 00000000-0000-4000-8000-000000000001
+                      - 00000000-0000-4000-8000-000000000002
+                      shares:
+                      - memberId: 00000000-0000-4000-8000-000000000001
+                        amountVnd: 45000
+                      - memberId: 00000000-0000-4000-8000-000000000002
+                        amountVnd: 45000
+                    unresolvedExpenseIds: []
+                    questions: []
+                    balances:
+                    - memberId: 00000000-0000-4000-8000-000000000001
+                      paidVnd: 660000
+                      shareVnd: 210000
+                      netVnd: 450000
+                    - memberId: 00000000-0000-4000-8000-000000000003
+                      paidVnd: 0
+                      shareVnd: 165000
+                      netVnd: -165000
+                    - memberId: 00000000-0000-4000-8000-000000000004
+                      paidVnd: 0
+                      shareVnd: 165000
+                      netVnd: -165000
+                    - memberId: 00000000-0000-4000-8000-000000000002
+                      paidVnd: 90000
+                      shareVnd: 210000
+                      netVnd: -120000
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dịch vụ tạm thời chưa khả dụng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SplitStart'
+            example:
+              expenseIds:
+              - 00000000-0000-4000-8000-000000000012
+              - 00000000-0000-4000-8000-000000000013
+              instruction: Tiền ăn chia cả bốn. Vé phim chia An và một bạn nữa.
+    get:
+      operationId: listSplitDrafts
+      tags:
+      - Bảng chia
+      summary: Lấy danh sách bản nháp để tiếp tục hoặc xem trạng thái
+      description: Lấy danh sách bản nháp để tiếp tục hoặc xem trạng thái.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SplitDraft'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+  /split-drafts/{draftId}:
+    get:
+      operationId: getSplitDraft
+      tags:
+      - Bảng chia
+      summary: Mở lại bản nháp với phiên bản và câu hỏi hiện hành
+      description: Mở lại bản nháp với phiên bản và câu hỏi hiện hành.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitDraft'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: updateSplitDraft
+      tags:
+      - Bảng chia
+      summary: Trả lời hoặc sửa cách chia
+      description: Trả lời hoặc sửa cách chia. BE kiểm tra expectedRevision rồi tăng phiên bản; phiên bản cũ nhận
+        409.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitDraft'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftUpdate'
+  /split-drafts/{draftId}/approve:
+    post:
+      operationId: approveSplitDraft
+      tags:
+      - Bảng chia
+      summary: Chốt bản sẵn sàng, kiểm tra phiên bản và tạo bảng chia cùng yêu cầu nháp trong một transaction
+      description: Chốt bản sẵn sàng, kiểm tra phiên bản và tạo bảng chia cùng yêu cầu nháp trong một transaction.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitApproval'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: draftId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Approve'
+  /people/{personId}/payment-methods:
+    get:
+      operationId: listPaymentMethods
+      tags:
+      - Hoàn tiền
+      summary: Chỉ trả phương thức nhận tiền của người trong phạm vi quản lý; FE dùng để gắn vào yêu cầu
+      description: Chỉ trả phương thức nhận tiền của người trong phạm vi quản lý; FE dùng để gắn vào yêu cầu.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaymentMethod'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: personId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+    post:
+      operationId: createPaymentMethod
+      tags:
+      - Hoàn tiền
+      summary: Lưu nhãn và mã tham chiếu phương thức cho người thuộc phạm vi quản lý
+      description: Lưu nhãn và mã tham chiếu phương thức cho người thuộc phạm vi quản lý. Không lưu thông tin
+        xác thực thanh toán.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentMethod'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: personId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentMethodInput'
+  /settlements/{settlementId}:
+    patch:
+      operationId: editSettlement
+      tags:
+      - Hoàn tiền
+      summary: Sửa hạn hoặc phương thức nhận khi yêu cầu còn nháp
+      description: Sửa hạn hoặc phương thức nhận khi yêu cầu còn nháp. Đổi số tiền phải quay lại bảng chia, áp
+        dụng quy tắc đối soát nếu đã ghi nhận hoàn.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settlement'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: settlementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementEdit'
+  /activities/{activityId}/settlements/send:
+    post:
+      operationId: dispatchSettlements
+      tags:
+      - Hoàn tiền
+      summary: Chuẩn bị nội dung để trưởng nhóm tự chia sẻ hoặc xác nhận phát hành mô phỏng
+      description: share_text trả nội dung sao chép và giữ nguyên trạng thái. confirm_shared ghi nhận trưởng nhóm
+        đã chia sẻ ngoài ứng dụng. simulation cập nhật trong dữ liệu demo. Không xác nhận bên ngoài đã nhận tin.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispatched'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementSend'
+  /activities/{activityId}/summary:
+    get:
+      operationId: getSummary
+      tags:
+      - Hoàn tiền
+      summary: Lấy tổng chi và số dư theo yêu cầu đã duyệt
+      description: Lấy tổng chi và số dư theo yêu cầu đã duyệt. Chỉ cộng khoản hoàn đã xác nhận.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Summary'
+              example:
+                activityId: 00000000-0000-4000-8000-000000000010
+                totalExpenseVnd: 750000
+                totalDueVnd: 450000
+                totalPaidVnd: 100000
+                totalRemainingVnd: 350000
+                settlements:
+                - id: 00000000-0000-4000-8000-000000000032
+                  activityId: 00000000-0000-4000-8000-000000000010
+                  debtorMemberId: 00000000-0000-4000-8000-000000000003
+                  creditorMemberId: 00000000-0000-4000-8000-000000000001
+                  amountDueVnd: 165000
+                  paidVnd: 0
+                  remainingVnd: 165000
+                  paymentStatus: unpaid
+                  deliveryStatus: sent
+                  paymentMethodId: null
+                  dueAt: null
+                - id: 00000000-0000-4000-8000-000000000033
+                  activityId: 00000000-0000-4000-8000-000000000010
+                  debtorMemberId: 00000000-0000-4000-8000-000000000004
+                  creditorMemberId: 00000000-0000-4000-8000-000000000001
+                  amountDueVnd: 165000
+                  paidVnd: 0
+                  remainingVnd: 165000
+                  paymentStatus: unpaid
+                  deliveryStatus: sent
+                  paymentMethodId: null
+                  dueAt: null
+                - id: 00000000-0000-4000-8000-000000000031
+                  activityId: 00000000-0000-4000-8000-000000000010
+                  debtorMemberId: 00000000-0000-4000-8000-000000000002
+                  creditorMemberId: 00000000-0000-4000-8000-000000000001
+                  amountDueVnd: 120000
+                  paidVnd: 100000
+                  remainingVnd: 20000
+                  paymentStatus: partially_paid
+                  deliveryStatus: sent
+                  paymentMethodId: null
+                  dueAt: null
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /activities/{activityId}/repayment-matches:
+    post:
+      operationId: suggestRepaymentMatch
+      tags:
+      - Hoàn tiền
+      summary: Đề xuất ứng viên trong các yêu cầu trưởng nhóm có quyền xem, cùng người gửi và người nhận
+      description: Đề xuất ứng viên trong các yêu cầu trưởng nhóm có quyền xem, cùng người gửi và người nhận.
+        Không ghi nhận khoản hoàn.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchResult'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: Dịch vụ AI phản hồi lỗi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Dịch vụ tạm thời chưa khả dụng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchRequest'
+  /settlements/{settlementId}/repayments:
+    post:
+      operationId: confirmRepayment
+      tags:
+      - Hoàn tiền
+      summary: Ghi nhận một khoản thực nhận cho một yêu cầu
+      description: Ghi nhận một khoản thực nhận cho một yêu cầu. Suy ra người gửi và nhận từ yêu cầu; khóa bản
+        ghi để kiểm tra giới hạn.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepaymentResult'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: settlementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RepaymentInput'
+    get:
+      operationId: getRepaymentHistory
+      tags:
+      - Hoàn tiền
+      summary: Xem các lần hoàn đã phân bổ vào yêu cầu
+      description: Xem các lần hoàn đã phân bổ vào yêu cầu. Chỉ trạng thái confirmed được cộng vào số tiền đã
+        hoàn.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RepaymentHistoryItem'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: settlementId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+  /repayments:
+    post:
+      operationId: confirmMultiRepayment
+      tags:
+      - Hoàn tiền
+      summary: Ghi nhận giao dịch gộp và phân bổ vào nhiều yêu cầu cùng cặp người gửi/nhận
+      description: Ghi nhận giao dịch gộp và phân bổ vào nhiều yêu cầu cùng cặp người gửi/nhận. Kiểm tra quyền
+        mọi yêu cầu rồi ghi trong một transaction.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RepaymentResult'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MultiRepaymentInput'
+  /activities/{activityId}/reminders:
+    get:
+      operationId: listReminders
+      tags:
+      - Lời nhắc
+      summary: Lấy lời nhắc nháp và trạng thái, giới hạn theo quyền hoạt động
+      description: Lấy lời nhắc nháp và trạng thái, giới hạn theo quyền hoạt động.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reminder'
+                  nextCursor:
+                    anyOf:
+                    - type: string
+                    - type: 'null'
+                required:
+                - items
+                - nextCursor
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Mã phân trang từ nextCursor.
+  /activities/{activityId}/reminder-drafts:
+    post:
+      operationId: prepareReminders
+      tags:
+      - Lời nhắc
+      summary: Chuẩn bị nội dung dựa trên hạn và số còn thiếu
+      description: Chuẩn bị nội dung dựa trên hạn và số còn thiếu. Bỏ qua yêu cầu đã trả đủ hoặc đã hủy.
+      responses:
+        '201':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reminder'
+                required:
+                - items
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: activityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReminderInput'
+  /reminders/{reminderId}:
+    patch:
+      operationId: editReminder
+      tags:
+      - Lời nhắc
+      summary: Chỉnh nội dung, duyệt, tạm hoãn hoặc bỏ qua
+      description: Chỉnh nội dung, duyệt, tạm hoãn hoặc bỏ qua. Sửa nội dung đã duyệt đưa về trạng thái nháp.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reminder'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: reminderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReminderEdit'
+  /reminders/{reminderId}/send:
+    post:
+      operationId: dispatchReminder
+      tags:
+      - Lời nhắc
+      summary: Chỉ phát hành lời nhắc đã duyệt
+      description: Yêu cầu lời nhắc đã duyệt. Nếu số còn thiếu thay đổi hoặc chưa đến lịch, trả 409. share_text
+        chỉ chuẩn bị nội dung. confirm_shared ghi nhận đã chia sẻ theo xác nhận của trưởng nhóm. simulation phát
+        hành trong demo.
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dispatched'
+        '401':
+          description: Cần xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Không có quyền quản lý
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Không tìm thấy trong phạm vi được phép
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Xung đột trạng thái hoặc khóa gửi lại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: reminderId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 100
+        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReminderSend'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    refreshSession:
+      type: apiKey
+      in: cookie
+      name: paymates_refresh
+      description: Cookie chỉ dùng trong luồng phiên. Dùng HTTPS và gửi trình duyệt tự động.
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+      required:
+      - code
+      - message
+    AuthInput:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+        rememberMe:
+          type: boolean
+          default: false
+      required:
+      - email
+      - password
+    RegisterInput:
+      type: object
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        acceptedTerms:
+          type: boolean
+          const: true
+        termsVersion:
+          type: string
+          minLength: 1
+          maxLength: 64
+      required:
+      - email
+      - password
+      - displayName
+      - acceptedTerms
+      - termsVersion
+    Session:
+      type: object
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          enum:
+          - Bearer
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+        personId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sessionExpiresAt:
+          type: string
+          format: date-time
+        rememberMe:
+          type: boolean
+      required:
+      - accessToken
+      - tokenType
+      - expiresInSeconds
+      - personId
+      - sessionId
+      - sessionExpiresAt
+      - rememberMe
+    Person:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+      - id
+      - displayName
+    GroupInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        memberPersonIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - name
+      - memberPersonIds
+    Group:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/Person'
+      required:
+      - id
+      - name
+      - members
+    MemberInput:
+      type: object
+      additionalProperties: false
+      properties:
+        personId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required: []
+      oneOf:
+      - required:
+        - personId
+        not:
+          required:
+          - displayName
+      - required:
+        - displayName
+        not:
+          required:
+          - personId
+    Member:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        personId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        role:
+          type: string
+          enum:
+          - organizer
+          - member
+        status:
+          type: string
+          enum:
+          - invited
+          - active
+          - removed
+      required:
+      - id
+      - personId
+      - displayName
+      - role
+      - status
+    SetupInput:
+      type: object
+      additionalProperties: false
+      properties:
+        instruction:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        groupId:
+          type: string
+          format: uuid
+      required:
+      - instruction
+    SetupProposal:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 120
+          - type: 'null'
+        suggestedPeople:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberInput'
+        suggestedPayerPersonIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        unresolvedPayerNames:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 120
+      required:
+      - title
+      - suggestedPeople
+      - suggestedPayerPersonIds
+      - unresolvedPayerNames
+    SetupDraft:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - needs_clarification
+          - ready_for_review
+          - approved
+        proposal:
+          $ref: '#/components/schemas/SetupProposal'
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SetupQuestion'
+      required:
+      - id
+      - revision
+      - status
+      - proposal
+      - questions
+    ActivityInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        groupId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        dueAt:
+          type: string
+          format: date-time
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberInput'
+          minItems: 1
+        setupDraftId:
+          type: string
+          format: uuid
+        setupRevision:
+          type: integer
+          minimum: 1
+      required:
+      - title
+      - members
+      dependentRequired:
+        setupDraftId:
+        - setupRevision
+        setupRevision:
+        - setupDraftId
+    Activity:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        groupId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        organizerPersonId:
+          type: string
+          format: uuid
+        startsAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        dueAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        status:
+          type: string
+          enum:
+          - draft
+          - open
+          - closed
+          - archived
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
+      required:
+      - id
+      - title
+      - groupId
+      - organizerPersonId
+      - startsAt
+      - dueAt
+      - status
+      - members
+    ReceiptFile:
+      type: object
+      additionalProperties: false
+      properties:
+        file:
+          type: string
+          format: binary
+      required:
+      - file
+    ReceiptFields:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 120
+          - type: 'null'
+        merchant:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 120
+          - type: 'null'
+        spentOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+        amountVnd:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 9007199254740991
+          - type: 'null'
+      required:
+      - title
+      - merchant
+      - spentOn
+      - amountVnd
+    Receipt:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        activityId:
+          type: string
+          format: uuid
+        expenseId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        status:
+          type: string
+          enum:
+          - processing
+          - needs_review
+          - accepted
+          - rejected
+          - failed
+        fields:
+          $ref: '#/components/schemas/ReceiptFields'
+        fieldIssues:
+          type: array
+          items:
+            type: string
+        possibleDuplicateOfId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+      required:
+      - id
+      - activityId
+      - expenseId
+      - status
+      - fields
+      - fieldIssues
+      - possibleDuplicateOfId
+    ReceiptReview:
+      type: object
+      additionalProperties: false
+      properties:
+        decision:
+          type: string
+          enum:
+          - accept
+          - reject
+        fields:
+          $ref: '#/components/schemas/ReceiptFields'
+        expenseId:
+          type: string
+          format: uuid
+        allowDuplicate:
+          type: boolean
+      required:
+      - decision
+    ExpenseInput:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        receiptIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        payerMemberId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        spentOn:
+          type: string
+          format: date
+        merchant:
+          type: string
+          minLength: 1
+          maxLength: 120
+      required:
+      - title
+      - payerMemberId
+      - amountVnd
+    Expense:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        activityId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        receiptIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        payerMemberId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        spentOn:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+      required:
+      - id
+      - activityId
+      - title
+      - receiptIds
+      - payerMemberId
+      - amountVnd
+      - spentOn
+    Question:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        fieldPath:
+          type: string
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        optionMemberIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - id
+      - fieldPath
+      - prompt
+      - optionMemberIds
+    Answer:
+      type: object
+      additionalProperties: false
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        memberIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - questionId
+      anyOf:
+      - required:
+        - memberIds
+      - required:
+        - text
+    FixedShare:
+      type: object
+      additionalProperties: false
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+      - memberId
+      - amountVnd
+    SplitInputRule:
+      type: object
+      additionalProperties: false
+      properties:
+        expenseId:
+          type: string
+          format: uuid
+        method:
+          type: string
+          enum:
+          - equal
+          - fixed
+        participantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        fixedShares:
+          type: array
+          items:
+            $ref: '#/components/schemas/FixedShare'
+          minItems: 1
+      required:
+      - expenseId
+      - method
+      - participantIds
+      allOf:
+      - if:
+          properties:
+            method:
+              const: fixed
+          required:
+          - method
+        then:
+          required:
+          - fixedShares
+        else:
+          not:
+            required:
+            - fixedShares
+    SplitStart:
+      type: object
+      additionalProperties: false
+      properties:
+        expenseIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        instruction:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - expenseIds
+      - instruction
+    DraftUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        expectedRevision:
+          type: integer
+          minimum: 1
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Answer'
+          minItems: 1
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitInputRule'
+          minItems: 1
+      required:
+      - expectedRevision
+      anyOf:
+      - required:
+        - answers
+      - required:
+        - rules
+    SetupQuestion:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        fieldPath:
+          type: string
+        prompt:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        optionPersonIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - id
+      - fieldPath
+      - prompt
+      - optionPersonIds
+    SetupAnswer:
+      type: object
+      additionalProperties: false
+      properties:
+        questionId:
+          type: string
+          format: uuid
+        personIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - questionId
+      anyOf:
+      - required:
+        - personIds
+      - required:
+        - text
+    SetupUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        expectedRevision:
+          type: integer
+          minimum: 1
+        answers:
+          type: array
+          items:
+            $ref: '#/components/schemas/SetupAnswer'
+          minItems: 1
+      required:
+      - expectedRevision
+      - answers
+    SplitRow:
+      type: object
+      additionalProperties: false
+      properties:
+        expenseId:
+          type: string
+          format: uuid
+        payerMemberId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        participantIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        shares:
+          type: array
+          items:
+            $ref: '#/components/schemas/FixedShare'
+      required:
+      - expenseId
+      - payerMemberId
+      - amountVnd
+      - participantIds
+      - shares
+    MemberBalance:
+      type: object
+      additionalProperties: false
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        paidVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        shareVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        netVnd:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+      required:
+      - memberId
+      - paidVnd
+      - shareVnd
+      - netVnd
+    SplitDraft:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        activityId:
+          type: string
+          format: uuid
+        revision:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - needs_clarification
+          - ready_for_review
+          - approved
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitRow'
+        unresolvedExpenseIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Question'
+        balances:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberBalance'
+      required:
+      - id
+      - activityId
+      - revision
+      - status
+      - rows
+      - unresolvedExpenseIds
+      - questions
+      - balances
+    Approve:
+      type: object
+      additionalProperties: false
+      properties:
+        expectedRevision:
+          type: integer
+          minimum: 1
+      required:
+      - expectedRevision
+    PaymentMethodInput:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - momo
+          - external
+          - demo
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        providerMethodRef:
+          type: string
+          maxLength: 120
+      required:
+      - kind
+      - label
+    PaymentMethod:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        ownerPersonId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - momo
+          - external
+          - demo
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+      required:
+      - id
+      - ownerPersonId
+      - kind
+      - label
+      - status
+    Settlement:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        activityId:
+          type: string
+          format: uuid
+        debtorMemberId:
+          type: string
+          format: uuid
+        creditorMemberId:
+          type: string
+          format: uuid
+        amountDueVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        paidVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        remainingVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        paymentStatus:
+          type: string
+          enum:
+          - unpaid
+          - partially_paid
+          - paid
+        deliveryStatus:
+          type: string
+          enum:
+          - draft
+          - sent
+          - cancelled
+        paymentMethodId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        dueAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required:
+      - id
+      - activityId
+      - debtorMemberId
+      - creditorMemberId
+      - amountDueVnd
+      - paidVnd
+      - remainingVnd
+      - paymentStatus
+      - deliveryStatus
+      - paymentMethodId
+      - dueAt
+    SplitApproval:
+      type: object
+      additionalProperties: false
+      properties:
+        splitPlanId:
+          type: string
+          format: uuid
+        settlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Settlement'
+      required:
+      - splitPlanId
+      - settlements
+    SettlementEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        paymentMethodId:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        dueAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required: []
+      minProperties: 1
+    SettlementSend:
+      type: object
+      additionalProperties: false
+      properties:
+        settlementIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        mode:
+          type: string
+          enum:
+          - share_text
+          - confirm_shared
+          - simulation
+      required:
+      - settlementIds
+      - mode
+    ShareResult:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - id
+      - text
+    Dispatched:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum:
+          - share_text
+          - confirm_shared
+          - simulation
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShareResult'
+      required:
+      - mode
+      - items
+    MatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        senderPersonId:
+          type: string
+          format: uuid
+        receiverPersonId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        transferNote:
+          type: string
+          maxLength: 500
+      required:
+      - senderPersonId
+      - receiverPersonId
+      - amountVnd
+    MatchCandidate:
+      type: object
+      additionalProperties: false
+      properties:
+        settlementId:
+          type: string
+          format: uuid
+        suggestedAmountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - settlementId
+      - suggestedAmountVnd
+      - reason
+    MatchResult:
+      type: object
+      additionalProperties: false
+      properties:
+        draftId:
+          type: string
+          format: uuid
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/MatchCandidate'
+      required:
+      - draftId
+      - candidates
+    RepaymentAllocationInput:
+      type: object
+      additionalProperties: false
+      properties:
+        settlementId:
+          type: string
+          format: uuid
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+      - settlementId
+      - amountVnd
+    RepaymentInput:
+      type: object
+      additionalProperties: false
+      properties:
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        receivedAt:
+          type: string
+          format: date-time
+        transferNote:
+          type: string
+          maxLength: 500
+        source:
+          type: string
+          enum:
+          - manual
+          - simulation
+      required:
+      - amountVnd
+      - receivedAt
+      - source
+    MultiRepaymentInput:
+      type: object
+      additionalProperties: false
+      properties:
+        amountVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        receivedAt:
+          type: string
+          format: date-time
+        transferNote:
+          type: string
+          maxLength: 500
+        source:
+          type: string
+          enum:
+          - manual
+          - simulation
+        senderPersonId:
+          type: string
+          format: uuid
+        receiverPersonId:
+          type: string
+          format: uuid
+        allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepaymentAllocationInput'
+          minItems: 1
+        sourceDraftId:
+          type: string
+          format: uuid
+      required:
+      - amountVnd
+      - receivedAt
+      - source
+      - senderPersonId
+      - receiverPersonId
+      - allocations
+    RepaymentResult:
+      type: object
+      additionalProperties: false
+      properties:
+        repaymentId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - confirmed
+        allocations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RepaymentAllocationInput'
+          minItems: 1
+        settlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Settlement'
+          minItems: 1
+      required:
+      - repaymentId
+      - status
+      - allocations
+      - settlements
+    Summary:
+      type: object
+      additionalProperties: false
+      properties:
+        activityId:
+          type: string
+          format: uuid
+        totalExpenseVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        totalDueVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        totalPaidVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        totalRemainingVnd:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        settlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Settlement'
+      required:
+      - activityId
+      - totalExpenseVnd
+      - totalDueVnd
+      - totalPaidVnd
+      - totalRemainingVnd
+      - settlements
+    ReminderInput:
+      type: object
+      additionalProperties: false
+      properties:
+        settlementIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+      required:
+      - settlementIds
+    Reminder:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        settlementId:
+          type: string
+          format: uuid
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        amountSnapshotVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        status:
+          type: string
+          enum:
+          - draft
+          - approved
+          - paused
+          - sent
+          - skipped
+          - failed
+        scheduledAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required:
+      - id
+      - settlementId
+      - message
+      - amountSnapshotVnd
+      - status
+      - scheduledAt
+    ReminderEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+          enum:
+          - edit
+          - approve
+          - pause
+          - skip
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        scheduledAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required:
+      - action
+      allOf:
+      - if:
+          properties:
+            action:
+              const: edit
+          required:
+          - action
+        then:
+          anyOf:
+          - required:
+            - message
+          - required:
+            - scheduledAt
+    ReminderSend:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          type: string
+          enum:
+          - share_text
+          - confirm_shared
+          - simulation
+      required:
+      - mode
+    RepaymentHistoryItem:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        allocatedVnd:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        source:
+          type: string
+          enum:
+          - manual
+          - simulation
+          - momo
+        status:
+          type: string
+          enum:
+          - pending
+          - confirmed
+          - rejected
+          - reversed
+        receivedAt:
+          type: string
+          format: date-time
+        transferNote:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - id
+      - allocatedVnd
+      - source
+      - status
+      - receivedAt
+      - transferNote
+    CurrentTerms:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        summary:
+          type: string
+          minLength: 1
+        termsUrl:
+          type: string
+          format: uri
+      required:
+      - version
+      - summary
+      - termsUrl
+x-paymates-invariants:
+- API công khai cho frontend dùng camelCase. Tên bảng và trường vật lý không xuất hiện trong hợp đồng.
+- memberId là thành viên trong hoạt động. personId là danh tính nội bộ có thể chưa có tài khoản. Không dùng displayName
+  làm khóa ghép.
+- GET và PATCH theo ID đều kiểm tra phạm vi tài khoản. Với tài nguyên ngoài phạm vi, trả 404 để tránh lộ tồn tại.
+- Kiểm tra phiên bản trước khi duyệt. Chỉ khi chưa có tiền hoàn mới thay bảng chia và hủy yêu cầu cũ trong một
+  transaction.
+- Số tiền được giới hạn để JSON JavaScript giữ đúng số nguyên. Chia đều phần dư theo thứ tự memberId ổn định.
+  Tổng đã trả trừ phần chịu của cùng hoạt động bằng 0.
+- Idempotency-Key gắn với tài khoản và thao tác. Lặp cùng payload trả kết quả cũ; cùng khóa và payload khác trả
+  409.
+- Số liệu AI luôn ở bản nháp. Trạng thái đã nhận tiền chỉ sinh từ xác nhận của trưởng nhóm hoặc giao dịch tích
+  hợp đã xác minh sau này.
+- Nếu cả nhóm có số dư bằng 0, bảng được duyệt với settlements rỗng; không tạo yêu cầu 0 đồng.
+- Tạo nhóm chỉ với danh tính có quyền dùng. Người mới được tạo từ tên khi thêm vào hoạt động.
+x-paymates-error-codes:
+  '401':
+  - UNAUTHENTICATED
+  - INVALID_CREDENTIALS
+  - SESSION_EXPIRED
+  '403':
+  - FORBIDDEN
+  '404':
+  - NOT_FOUND
+  '409':
+  - REVISION_CONFLICT
+  - INVALID_STATE
+  - IDEMPOTENCY_CONFLICT
+  - EXPENSE_LOCKED
+  - REPAYMENT_ALREADY_CONFIRMED
+  - REMINDER_AMOUNT_CHANGED
+  - REMINDER_NOT_DUE
+  - ACCOUNT_ALREADY_EXISTS
+  - POSSIBLE_DUPLICATE
+  - TERMS_VERSION_OUTDATED
+  '413':
+  - FILE_TOO_LARGE
+  '415':
+  - UNSUPPORTED_FILE_TYPE
+  '422':
+  - VALIDATION_FAILED
+  - MEMBER_OUTSIDE_ACTIVITY
+  - SPLIT_TOTAL_MISMATCH
+  - REPAYMENT_OVER_ALLOCATED
+  - SETTLEMENT_OVERPAID
+  - PAYMENT_METHOD_OWNER_MISMATCH
+  - PAIR_MISMATCH
+  - TERMS_NOT_ACCEPTED
+  '502':
+  - AI_PROVIDER_ERROR
+  '503':
+  - TEMPORARILY_UNAVAILABLE
+x-paymates-auth-design:
+  source: Stitch preview màn Đăng nhập và Đăng ký trưởng nhóm
+  assumptions:
+  - Hợp đồng giả định FE và API cùng nguồn. Cookie làm mới cùng nguồn, HttpOnly, Secure, SameSite=Lax.
+  - PayMates lưu auth_session và terms_acceptance. Dịch vụ xác thực chịu trách nhiệm mật khẩu và email.
+  - BE kiểm tra hiệu lực của phiên đối với các thao tác quản lý. Việc thu hồi phiên có hiệu lực đối với access
+    token thuộc phiên.
+  - Thời hạn access token và phiên thường hoặc phiên ghi nhớ là cấu hình backend. Phản hồi trả thời hạn thực tế.
+  - Quên mật khẩu có trong bản mẫu, luồng khôi phục chưa được thể hiện. Đặc tả MVP chưa có thao tác API này.

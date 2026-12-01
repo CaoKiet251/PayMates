@@ -1,0 +1,23 @@
+{
+  "name": "paymates",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "npm run dev --workspace @paymates/api",
+    "dev:web": "npm run dev --workspace @paymates/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspace @paymates/api && npm run build --workspace @paymates/web",
+    "prisma:generate": "npm run prisma:generate --workspace @paymates/api",
+    "db:migrate:dev": "npm run prisma:migrate:dev --workspace @paymates/api",
+    "db:migrate:deploy": "npm run prisma:migrate:deploy --workspace @paymates/api",
+    "db:seed": "npm run db:seed --workspace @paymates/api",
+    "db:validate": "npm run prisma:validate --workspace @paymates/api",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down"
+  }
+}

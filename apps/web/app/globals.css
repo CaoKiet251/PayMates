@@ -1,0 +1,49 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200');
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #00463b;
+  --color-primary-container: #0d5f52;
+  --color-emerald-deep: #083e36;
+  --color-emerald-surface: #f0fdf9;
+  --color-primary-fixed: #a9f0df;
+  --color-settled-teal: #059669;
+  --color-secondary: #545f73;
+  --color-debt-coral: #e11d48;
+  --color-debt-coral-bg: #fff1f2;
+  --color-clarification-amber: #b45309;
+  --color-clarification-bg: #fffbeb;
+  --color-surface: #f8f9ff;
+  --color-background: #f8f9ff;
+  --color-on-surface: #0b1c30;
+  --color-slate-surface: #f8fafc;
+  --color-slate-border: #e2e8f0;
+  --font-sans: "Plus Jakarta Sans", sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+}
+
+:root { color-scheme: light; }
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f8f9ff;
+  color: #0b1c30;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  overscroll-behavior: none;
+}
+
+h1, h2, h3, h4 { font-family: "Space Grotesk", sans-serif; text-wrap: balance; }
+.font-headline { font-family: "Space Grotesk", sans-serif; }
+.font-mono-num { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.modal-backdrop { background-color: rgba(11, 28, 48, 0.65); backdrop-filter: blur(6px); }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #bec9c5; border-radius: 4px; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
