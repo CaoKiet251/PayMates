@@ -1,5 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
 import {
   healthResponseSchema,
@@ -64,6 +66,14 @@ api.doc31("/openapi.json", {
 
 const app = new Hono();
 
+if (env.API_WEB_ORIGIN) {
+  app.use("/api/v1/*", cors({
+    origin: env.API_WEB_ORIGIN,
+    allowHeaders: ["Authorization", "Content-Type"],
+    allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+    maxAge: 600
+  }));
+}
 app.route("/api/v1", api);
 
 app.get("/", (c) =>

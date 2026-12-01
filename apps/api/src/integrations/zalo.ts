@@ -1,3 +1,5 @@
+import { integrationFetch } from "./transport.js";
+
 const ZALO_API_BASE = "https://bot-api.zaloplatforms.com/bot";
 
 function botToken() {
@@ -17,7 +19,7 @@ export async function sendZaloMessage(chatId: string, text: string) {
     throw new ZaloBotError("Nội dung Zalo phải dài từ 1 đến 2000 ký tự.", 422);
   }
 
-  const response = await fetch(`${ZALO_API_BASE}${token}/sendMessage`, {
+  const response = await integrationFetch(`${ZALO_API_BASE}${token}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, text, parse_mode: "markdown" }),

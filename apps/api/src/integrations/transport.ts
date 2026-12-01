@@ -1,0 +1,67 @@
+import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+
+interface ProviderRequest {
+  url: string;
+  contentType: string | null;
+  authorization: string | null;
+  body: string;
+  binary: boolean;
+}
+
+interface ProviderResponse {
+  status: number;
+  body: string;
+}
+
+const lambda = new LambdaClient({ maxAttempts: 1 });
+
+export async function integrationFetch(url: string, init: RequestInit): Promise<Response> {
+  const functionName = process.env.INTEGRATION_FUNCTION_NAME;
+  if (!functionName) return fetch(url, init);
+
+  const request = new Request(url, init);
+  const binary = typeof init.body !== "string";
+  const payload: ProviderRequest = {
+    url,
+    contentType: request.headers.get("content-type"),
+    authorization: request.headers.get("authorization"),
+    body: binary ? Buffer.from(await request.arrayBuffer()).toString("base64") : await request.text(),
+    binary
+  };
+  const result = await lambda.send(new InvokeCommand({
+    FunctionName: functionName,
+    Payload: Buffer.from(JSON.stringify(payload))
+  }));
+  if (result.FunctionError || !result.Payload?.length) throw new Error("Integration Lambda failed");
+  const response: ProviderResponse = JSON.parse(Buffer.from(result.Payload).toString("utf8"));
+  return new Response(response.body || null, { status: response.status });
+}
+
+export async function handler(request: ProviderRequest): Promise<ProviderResponse> {
+  const url = URL.parse(request.url);
+  if (!url || url.username || url.password || url.search || url.hash) {
+    throw new Error("Invalid integration destination");
+  }
+  const openai = url.origin === "https://api.openai.com" &&
+    ["/v1/responses", "/v1/audio/transcriptions"].includes(url.pathname);
+  const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/sendMessage$/.test(url.pathname);
+  if (!openai && !zalo) {
+    throw new Error("Unsupported integration destination");
+  }
+
+  try {
+    const headers = new Headers();
+    if (request.contentType) headers.set("content-type", request.contentType);
+    if (request.authorization) headers.set("authorization", request.authorization);
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: request.binary ? Buffer.from(request.body, "base64") : request.body,
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000)
+    });
+    return { status: response.status, body: await response.text() };
+  } catch {
+    throw new Error("Integration provider request failed");
+  }
+}

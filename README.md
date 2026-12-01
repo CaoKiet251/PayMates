@@ -100,17 +100,73 @@ docker compose --profile aws up --build
 
 LocalStack lắng nghe tại `http://localhost:4566`, tạo bucket private `paymates-documents` và secret mẫu `paymates/local` bằng `infra/localstack/init-aws.sh`.
 
-## Hợp đồng API và hướng triển khai AWS
+## Triển khai AWS
 
-`document/openapi.yaml` là hợp đồng PayMates hiện có và được giữ nguyên để mở rộng các route domain. Bộ khung hiện thực hóa các route vận hành cần nghiệm thu (`healthz`, `readyz`) và sinh OpenAPI 3.1 cho chúng tại `/api/v1/openapi.json`; các endpoint nghiệp vụ trong hợp đồng chưa được triển khai trong lần dựng nền tảng này.
+Stack CDK v2 ở `infra/cdk/paymates.ts` mô tả PayMates tại Singapore (`ap-southeast-1`). Amplify Hosting build Next.js SSR từ GitHub. Trình duyệt gọi API Gateway REST trực tiếp, và Gateway chuyển request cho Hono trên Lambda Node.js 24 ARM64. Aurora PostgreSQL 17 Serverless v2 có một writer, backup 7 ngày và tự giảm về 0 ACU sau 10 phút không có kết nối. Khi hoạt động, Aurora có thể tăng đến 2 ACU.
 
-Kiến trúc đích được giữ theo định hướng AWS:
+VPC chỉ có subnet cô lập trải trên hai Availability Zone. Lambda API và Lambda migration kết nối Aurora qua TLS và đọc Secrets Manager qua PrivateLink. Lambda migration chạy `prisma migrate deploy` trước khi CloudFormation cập nhật API. API gọi Lambda tích hợp qua PrivateLink để gửi request OpenAI hoặc Zalo. Lambda tích hợp chạy ngoài VPC, chỉ nhận invocation có quyền IAM và chỉ chuyển tiếp tới các endpoint đã định sẵn. VPC có 0 NAT Gateway và 0 Internet Gateway. [Lambda PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html)
 
-- Next.js trên AWS Amplify Hosting.
-- Hono dùng `apps/api/src/lambda.ts` làm handler AWS Lambda ARM64 sau API Gateway HTTP API; `src/server.ts` là entrypoint Node local riêng.
-- Aurora PostgreSQL 17 Serverless v2.
-- S3 private cho chứng từ và Secrets Manager cho secrets.
-- AWS CDK v2 TypeScript tại `ap-southeast-1` là bước triển khai tiếp theo; lần này chỉ thiết lập và kiểm tra local, chưa tạo stack CDK.
+Stack dành cho preview. Một số route nghiệp vụ hiện chưa kiểm tra quyền theo người dùng đầy đủ. API Gateway chỉ nhận request từ dải IPv4 đã cấu hình, kể cả request từ trình duyệt và webhook. Dùng dữ liệu thử nghiệm trong môi trường này. Luồng Next.js rewrite cùng origin vẫn dùng khi chạy local và Docker Compose.
+
+### In cấu hình để duyệt
+
+Chạy ở thư mục gốc. IP `203.0.113.10` là địa chỉ ví dụ dùng khi duyệt template. `synth` chỉ sinh CloudFormation cục bộ và lưu JSON ở `cdk.out/PayMates.template.json`.
+
+```bash
+npm ci
+npx cdk synth --no-lookups -c allowedCidr=203.0.113.10/32
+```
+
+### Chuẩn bị sau khi duyệt
+
+1. Dùng Node.js 24.11+, AWS CLI v2 và Docker có BuildKit. Chọn tài khoản AWS để triển khai, rồi kiểm tra bằng `aws sts get-caller-identity`.
+2. Đưa mã nguồn cần triển khai, gồm `amplify.yml`, lên nhánh `aws` trên GitHub. Đây là nhánh triển khai chính trong Amplify. Có thể chọn nhánh khác bằng `-c githubBranch=preview` và chọn fork bằng `-c githubRepository=https://github.com/OWNER/PayMates`.
+3. Cài [AWS Amplify GitHub App cho Singapore](https://github.com/apps/aws-amplify-ap-southeast-1/installations/new) cho repository. Tạo GitHub PAT với quyền `admin:repo_hook` theo [hướng dẫn Amplify](https://docs.aws.amazon.com/amplify/latest/userguide/setting-up-GitHub-access.html#github-app-cloudformation-cli-sdk). Lưu PAT dạng plaintext trong Secrets Manager tại `ap-southeast-1`, tên `paymates/github-token`. Nếu dùng tên khác, truyền `--parameters GitHubTokenSecretName=<tên-secret>` khi deploy. CloudFormation đọc PAT từ secret khi tạo app.
+
+### Tạo hạ tầng
+
+Chạy ở thư mục gốc bằng Bash. Thay `203.0.113.10` bằng IPv4 public của mạng hoặc VPN sẽ truy cập ứng dụng. Dùng cùng giá trị `allowedCidr` cho các lần deploy tiếp theo đến khi cần đổi IP.
+
+```bash
+export AWS_REGION=ap-southeast-1
+export AWS_DEFAULT_REGION="$AWS_REGION"
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+PREVIEW_CIDR=203.0.113.10/32
+
+npm ci
+npx cdk bootstrap "aws://$ACCOUNT_ID/$AWS_REGION"
+npx cdk synth -c allowedCidr="$PREVIEW_CIDR" --quiet
+BUILDX_NO_DEFAULT_ATTESTATIONS=1 npx cdk deploy -c allowedCidr="$PREVIEW_CIDR" \
+  --outputs-file cdk.out/outputs.json
+```
+
+Bootstrap chạy một lần cho mỗi tài khoản và vùng. Nếu nhánh chưa có build sau lần deploy đầu tiên, khởi chạy build `RELEASE`:
+
+```bash
+AMPLIFY_APP_ID=$(node -p "require('./cdk.out/outputs.json').PayMates.AmplifyAppId")
+AMPLIFY_BRANCH=$(node -p "require('./cdk.out/outputs.json').PayMates.AmplifyBranch")
+aws amplify start-job --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-type RELEASE
+```
+
+Sau khi Amplify báo thành công, mở `WebUrl` từ `cdk.out/outputs.json`. Kiểm tra hai endpoint từ mạng đã cho phép:
+
+```bash
+API_URL=$(node -p "require('./cdk.out/outputs.json').PayMates.ApiUrl")
+curl -fsS "${API_URL%/}/api/v1/healthz"
+curl -fsS "${API_URL%/}/api/v1/readyz"
+```
+
+`readyz` kiểm tra kết nối PostgreSQL qua Prisma. Sau khi Aurora tạm dừng, lượt kết nối đầu tiên thường mất khoảng 15 giây. Sau hơn 24 giờ rảnh, có thể cần gọi lại `readyz` nếu lượt đầu vượt timeout API. Database bắt đầu trống và migration tự chạy khi triển khai image mới. Khi cập nhật schema, dùng migration tương thích với phiên bản API đang chạy vì chuyển phiên bản CloudFormation không hoàn tác DDL đã áp dụng. [Aurora auto-pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html)
+
+### Secrets, upload và chi phí
+
+- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo công cộng cần cơ chế ingress riêng vì API preview áp dụng giới hạn IP.
+- Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. API hiện nhận file OCR và ghi âm qua multipart, nên giữ file dưới 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- Hai interface endpoint trên hai Availability Zone tính phí theo giờ và theo dữ liệu. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
+
+## Hợp đồng API
+
+`document/openapi.yaml` mô tả hợp đồng PayMates. Các route vận hành `healthz` và `readyz` có OpenAPI 3.1 tại `/api/v1/openapi.json`.
 
 ## Kiểm tra
 

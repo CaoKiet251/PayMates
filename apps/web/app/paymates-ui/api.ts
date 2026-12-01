@@ -4,7 +4,7 @@ export interface AuthCredentials {
   rememberMe?: boolean;
 }
 
-const API_PREFIX = "/api/v1";
+const API_PREFIX = `${process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? ""}/api/v1`;
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {

@@ -19,6 +19,8 @@
     "prisma:format": "prisma format --schema prisma/schema.prisma"
   },
   "dependencies": {
+    "@aws-sdk/client-lambda": "3.1182.0",
+    "@aws-sdk/client-secrets-manager": "3.1182.0",
     "@hono/node-server": "^1.19.0",
     "@hono/zod-openapi": "^1.6.3",
     "@prisma/adapter-pg": "7.10.1",

@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { integrationFetch } from "../integrations/transport.js";
 
 export class AiProviderError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 503) {
@@ -17,7 +18,7 @@ function requireKey() {
 
 async function callResponses(input: unknown, schemaName: string, schema: Record<string, unknown>) {
   const key = requireKey();
-  const response = await fetch(`${API_URL}/responses`, {
+  const response = await integrationFetch(`${API_URL}/responses`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -54,7 +55,7 @@ export async function transcribeAudio(file: File, language = "vi") {
   form.append("file", file, file.name || "recording.webm");
   form.append("model", env.OPENAI_TRANSCRIBE_MODEL);
   form.append("language", language);
-  const response = await fetch(`${API_URL}/audio/transcriptions`, {
+  const response = await integrationFetch(`${API_URL}/audio/transcriptions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },
     body: form,

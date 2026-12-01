@@ -15,6 +15,8 @@ const EnvironmentSchema = z.object({
   HOST: z.string().default("0.0.0.0"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  DATABASE_POOL_MAX: z.coerce.number().int().positive().optional(),
+  API_WEB_ORIGIN: z.url().optional(),
   OPENAI_API_KEY: z.string().min(1).optional(),
   OPENAI_LLM_MODEL: z.string().default("gpt-6-luna"),
   OPENAI_TRANSCRIBE_MODEL: z.string().default("gpt-transcribe"),
