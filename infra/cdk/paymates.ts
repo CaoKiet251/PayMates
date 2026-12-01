@@ -115,8 +115,8 @@ const image = new ecr.DockerImageAsset(stack, "LambdaImage", {
   directory: process.cwd(),
   file: "infra/cdk/lambda.Dockerfile",
   platform: ecr.Platform.LINUX_ARM64,
-  exclude: [".git", ".aws", ".agents", ".codex", ".env", ".env.*", "**/.env", "**/.env.*", "cdk.out",
-    "UI_ex", "apps/web", "document", "scripts", "infra/localstack", "infra/cdk/*.ts", "infra/cdk/tsconfig.json",
+  exclude: [".git", ".github", ".aws", ".agents", ".codex", ".env", ".env.*", "**/.env", "**/.env.*", "cdk.out",
+    "UI_ex", "apps/web", "document", "scripts", "infra/localstack", "infra/cdk/*.ts", "infra/cdk/tsconfig.json", "infra/cdk/github-actions.yml",
     "apps/api/src/generated", "amplify.yml", "README.md", "compose.yaml", "cdk.json"]
 });
 const lambdaEnvironment = {
@@ -214,7 +214,7 @@ const branch = new amplify.CfnBranch(stack, "WebBranch", {
   branchName,
   framework: "Next.js - SSR",
   stage: "PRODUCTION",
-  enableAutoBuild: true,
+  enableAutoBuild: false,
   environmentVariables: [{ name: "NEXT_PUBLIC_API_BASE_URL", value: api.url }]
 });
 

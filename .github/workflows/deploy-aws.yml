@@ -1,0 +1,69 @@
+name: Deploy PayMates to AWS
+
+on:
+  push:
+    branches: [aws]
+
+concurrency:
+  group: paymates-aws-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Check TypeScript and Prisma
+        run: |
+          npm ci
+          npm run typecheck
+          npm run db:validate
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          aws-region: ap-southeast-1
+          role-to-assume: arn:aws:iam::035611741553:role/PayMatesGitHubDeploy
+          role-session-name: paymates-actions-${{ github.run_id }}
+      - name: Deploy CloudFormation and apply migrations
+        env:
+          BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
+        run: |
+          cidr=$(aws ssm get-parameter --name /paymates/ci/preview-cidr --query Parameter.Value --output text)
+          echo "::add-mask::$cidr"
+          npx cdk deploy PayMates --no-lookups --require-approval never \
+            -c allowedCidr="$cidr" -c githubBranch=aws --outputs-file cdk.out/outputs.json
+      - name: Release frontend on Amplify
+        run: |
+          latest_commit=$(git ls-remote origin refs/heads/aws | cut -f1)
+          if [[ "$latest_commit" != "$GITHUB_SHA" ]]; then
+            echo 'A newer push will deploy the frontend.'
+            exit 0
+          fi
+
+          app_id=$(node -p "require('./cdk.out/outputs.json').PayMates.AmplifyAppId")
+          branch=$(node -p "require('./cdk.out/outputs.json').PayMates.AmplifyBranch")
+          job_id=$(aws amplify start-job --app-id "$app_id" --branch-name "$branch" \
+            --job-type RELEASE --commit-id "$GITHUB_SHA" --query jobSummary.jobId --output text)
+
+          for attempt in {1..100}; do
+            status=$(aws amplify get-job --app-id "$app_id" --branch-name "$branch" \
+              --job-id "$job_id" --query job.summary.status --output text)
+            echo "Amplify job $job_id: $status"
+            case "$status" in
+              SUCCEED) exit 0 ;;
+              FAILED|CANCELLED) exit 1 ;;
+            esac
+            sleep 15
+          done
+
+          echo "::error::Amplify job $job_id did not complete before the timeout."
+          exit 1

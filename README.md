@@ -158,6 +158,12 @@ curl -fsS "${API_URL%/}/api/v1/readyz"
 
 `readyz` kiểm tra kết nối PostgreSQL qua Prisma. Sau khi Aurora tạm dừng, lượt kết nối đầu tiên thường mất khoảng 15 giây. Sau hơn 24 giờ rảnh, có thể cần gọi lại `readyz` nếu lượt đầu vượt timeout API. Database bắt đầu trống và migration tự chạy khi triển khai image mới. Khi cập nhật schema, dùng migration tương thích với phiên bản API đang chạy vì chuyển phiên bản CloudFormation không hoàn tác DDL đã áp dụng. [Aurora auto-pause](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html)
 
+### CI/CD cho nhánh `aws`
+
+Mỗi lần push vào `aws`, GitHub Actions kiểm tra TypeScript và Prisma, triển khai stack `PayMates`, rồi phát hành frontend trên Amplify và chờ kết quả. CloudFormation áp dụng migration trước khi cập nhật API, theo thứ tự của stack CDK.
+
+Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provider của tài khoản AWS đã bootstrap. Stack lưu IPv4 preview trong SSM và cấp quyền deploy cho nhánh `aws` của repo này. Khi tạo lại `PayMatesCI`, truyền `PreviewCidr` và `AmplifyAppId` của môi trường đích.
+
 ### Secrets, upload và chi phí
 
 - Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo công cộng cần cơ chế ingress riêng vì API preview áp dụng giới hạn IP.
