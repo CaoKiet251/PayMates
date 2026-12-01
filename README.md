@@ -167,7 +167,7 @@ Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provide
 ### Secrets, upload và chi phí
 
 - Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo công cộng cần cơ chế ingress riêng vì API preview áp dụng giới hạn IP.
-- Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. API hiện nhận file OCR và ghi âm qua multipart, nên giữ file dưới 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- API nhận ảnh OCR và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 - Hai interface endpoint trên hai Availability Zone tính phí theo giờ và theo dữ liệu. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
 
 ## Hợp đồng API

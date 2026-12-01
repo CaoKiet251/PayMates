@@ -23,11 +23,12 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Check TypeScript and Prisma
+      - name: Check TypeScript, Prisma and AI audio
         run: |
           npm ci
           npm run typecheck
           npm run db:validate
+          node --import tsx --test --test-isolation=none apps/api/test/openai.test.ts
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           aws-region: ap-southeast-1

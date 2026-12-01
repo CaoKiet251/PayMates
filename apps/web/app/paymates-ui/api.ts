@@ -6,6 +6,12 @@ export interface AuthCredentials {
 
 const API_PREFIX = `${process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? ""}/api/v1`;
 
+function checkUploadSize(file: Blob, label: string) {
+  if (process.env.NEXT_PUBLIC_API_BASE_URL && file.size > 4 * 1024 * 1024) {
+    throw new ApiError(`${label} vượt quá giới hạn 4 MiB.`, 413);
+  }
+}
+
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
     super(message);
@@ -74,16 +80,18 @@ export const paymatesApi = {
   createReceipt(activityId: string, input: Record<string, unknown>) {
     return request<ApiReceipt>(`/activities/${activityId}/receipts`, { method: "POST", body: JSON.stringify(input) });
   },
-  transcribe(audio: Blob, fileName = "recording.webm") {
+  async transcribe(audio: Blob) {
+    checkUploadSize(audio, "Tệp ghi âm");
     const form = new FormData();
-    form.append("audio", audio, fileName);
+    form.append("audio", audio, "recording");
     form.append("language", "vi");
     return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form });
   },
   parseActivity(input: { prompt: string; groupId?: string; selectedMemberNames?: string[] }) {
     return request<ApiActivityDraft>("/ai/parse-activity", { method: "POST", body: JSON.stringify(input) });
   },
-  ocrReceipt(image: File) {
+  async ocrReceipt(image: File) {
+    checkUploadSize(image, "Ảnh hóa đơn");
     const form = new FormData();
     form.append("image", image, image.name);
     return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form });

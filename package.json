@@ -10,7 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:api": "npm run dev --workspace @paymates/api",
     "dev:web": "npm run dev --workspace @paymates/web",
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p infra/cdk/tsconfig.json",
+    "typecheck": "npm run typecheck --workspace @paymates/api && npm run typecheck --workspace @paymates/web && tsc -p infra/cdk/tsconfig.json",
     "build": "npm run build --workspace @paymates/api && npm run build --workspace @paymates/web",
     "prisma:generate": "npm run prisma:generate --workspace @paymates/api",
     "db:migrate:dev": "npm run prisma:migrate:dev --workspace @paymates/api",

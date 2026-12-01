@@ -8,6 +8,16 @@ export class AiProviderError extends Error {
 }
 
 const API_URL = "https://api.openai.com/v1";
+// Leave room for base64 and request metadata in Lambda's synchronous payload.
+const LAMBDA_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const audioExtensions = new Map([
+  ["audio/ogg", "ogg"], ["application/ogg", "ogg"],
+  ["audio/webm", "webm"], ["video/webm", "webm"],
+  ["audio/mp4", "m4a"], ["audio/x-m4a", "m4a"], ["video/mp4", "mp4"],
+  ["audio/mpeg", "mp3"], ["audio/wav", "wav"], ["audio/x-wav", "wav"],
+  ["audio/flac", "flac"], ["audio/x-flac", "flac"],
+]);
+const receiptImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 function requireKey() {
   if (!env.OPENAI_API_KEY) {
@@ -47,12 +57,20 @@ async function callResponses(input: unknown, schemaName: string, schema: Record<
 }
 
 export async function transcribeAudio(file: File, language = "vi") {
-  const key = requireKey();
-  if (file.size > env.OPENAI_MAX_AUDIO_BYTES) {
-    throw new AiProviderError("AUDIO_TOO_LARGE", "File ghi âm vượt quá giới hạn 25 MB.", 413);
+  const maxBytes = process.env.INTEGRATION_FUNCTION_NAME
+    ? Math.min(env.OPENAI_MAX_AUDIO_BYTES, LAMBDA_MAX_UPLOAD_BYTES)
+    : env.OPENAI_MAX_AUDIO_BYTES;
+  if (!file.size) {
+    throw new AiProviderError("EMPTY_AUDIO", "Bản ghi âm trống. Vui lòng ghi âm lại.", 422);
   }
+  if (file.size > maxBytes) {
+    throw new AiProviderError("AUDIO_TOO_LARGE", `Tệp ghi âm vượt quá giới hạn ${(maxBytes / 1024 / 1024).toLocaleString("vi-VN")} MiB.`, 413);
+  }
+  const key = requireKey();
+  const mediaType = file.type.split(";", 1)[0]?.trim() ?? "";
+  const extension = audioExtensions.get(mediaType);
   const form = new FormData();
-  form.append("file", file, file.name || "recording.webm");
+  form.append("file", file, extension ? `recording.${extension}` : file.name);
   form.append("model", env.OPENAI_TRANSCRIBE_MODEL);
   form.append("language", language);
   const response = await integrationFetch(`${API_URL}/audio/transcriptions`, {
@@ -60,11 +78,18 @@ export async function transcribeAudio(file: File, language = "vi") {
     headers: { Authorization: `Bearer ${key}` },
     body: form,
   });
-  const body = await response.json().catch(() => null) as any;
   if (!response.ok) {
-    throw new AiProviderError("TRANSCRIPTION_ERROR", body?.error?.message || "Không thể chuyển voice thành văn bản.");
+    if ([400, 415, 422].includes(response.status)) {
+      throw new AiProviderError("INVALID_AUDIO", "Không thể đọc bản ghi âm. Vui lòng ghi âm lại.", 422);
+    }
+    throw new AiProviderError("TRANSCRIPTION_ERROR", "Dịch vụ chép lời tạm thời gián đoạn. Vui lòng thử lại.");
   }
-  return { transcript: String(body?.text || "").trim(), language };
+  const body = await response.json().catch(() => null) as { text?: unknown } | null;
+  const transcript = typeof body?.text === "string" ? body.text.trim() : "";
+  if (!transcript) {
+    throw new AiProviderError("EMPTY_TRANSCRIPT", "Không nhận diện được lời nói. Vui lòng ghi âm lại.", 422);
+  }
+  return { transcript, language };
 }
 
 export const activityDraftSchema = {
@@ -106,8 +131,17 @@ export async function parseReceiptText(transcript: string) {
 }
 
 export async function parseReceiptImage(file: File) {
+  if (!receiptImageTypes.has(file.type)) {
+    throw new AiProviderError("UNSUPPORTED_IMAGE", "Ảnh hóa đơn phải ở định dạng JPEG, PNG, WebP hoặc GIF tĩnh.", 415);
+  }
+  if (!file.size) {
+    throw new AiProviderError("EMPTY_IMAGE", "Tệp ảnh hóa đơn trống. Vui lòng chọn ảnh khác.", 422);
+  }
+  if (process.env.INTEGRATION_FUNCTION_NAME && file.size > LAMBDA_MAX_UPLOAD_BYTES) {
+    throw new AiProviderError("IMAGE_TOO_LARGE", "Ảnh hóa đơn vượt quá giới hạn 4 MiB.", 413);
+  }
   const bytes = Buffer.from(await file.arrayBuffer());
-  const dataUrl = `data:${file.type || "image/jpeg"};base64,${bytes.toString("base64")}`;
+  const dataUrl = `data:${file.type};base64,${bytes.toString("base64")}`;
   return callResponses([{ role: "user", content: [
     { type: "input_text", text: "Đọc hóa đơn trong ảnh và trả về dữ liệu có cấu trúc. Không tự bịa dữ liệu không nhìn thấy." },
     { type: "input_image", image_url: dataUrl },

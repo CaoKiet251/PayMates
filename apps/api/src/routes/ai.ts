@@ -13,10 +13,10 @@ function aiError(c: any, error: unknown) {
 aiRoutes.post("/transcribe", async (c) => {
   if (!await getActor(c.req.raw)) return unauthorized(c);
   try {
-    const form = await c.req.raw.formData();
-    const input = form.get("audio");
+    const form = await c.req.raw.formData().catch(() => null);
+    const input = form?.get("audio");
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "audio là bắt buộc." }, 422);
-    return c.json(await transcribeAudio(input, String(form.get("language") || "vi")));
+    return c.json(await transcribeAudio(input, String(form?.get("language") || "vi")));
   } catch (error) { return aiError(c, error); }
 });
 
@@ -37,7 +37,7 @@ aiRoutes.post("/parse-activity", async (c) => {
       ? draft.members.filter((member: any) => typeof member?.name === "string" && member.name.trim()).map((member: any) => ({ ...member, name: member.name.trim() }))
       : [];
     const warnings = Array.isArray(draft?.warnings) ? draft.warnings.filter((warning: unknown): warning is string => typeof warning === "string") : [];
-    if (members.length === 0) warnings.push("ChÆ°a xÃ¡c Ä‘á»‹nh Ä‘Æ°á»£c thÃ nh viÃªn.");
+    if (members.length === 0) warnings.push("Chưa xác định được thành viên.");
     return c.json({ ...draft, members, warnings });
   } catch (error) { return aiError(c, error); }
 });
@@ -45,10 +45,9 @@ aiRoutes.post("/parse-activity", async (c) => {
 aiRoutes.post("/ocr-receipt", async (c) => {
   if (!await getActor(c.req.raw)) return unauthorized(c);
   try {
-    const form = await c.req.raw.formData();
-    const input = form.get("image");
+    const form = await c.req.raw.formData().catch(() => null);
+    const input = form?.get("image");
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "image là bắt buộc." }, 422);
-    if (!input.type.startsWith("image/")) return c.json({ code: "VALIDATION_ERROR", message: "Chỉ hỗ trợ file ảnh." }, 422);
     return c.json(await parseReceiptImage(input));
   } catch (error) { return aiError(c, error); }
 });
