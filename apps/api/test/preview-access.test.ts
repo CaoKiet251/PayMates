@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, test } from "node:test";
+
+const testDatabaseUrl = process.env.PAYMATES_TEST_DATABASE_URL;
+assert.ok(testDatabaseUrl, "Set PAYMATES_TEST_DATABASE_URL to a disposable PostgreSQL database.");
+process.env.DATABASE_URL = testDatabaseUrl;
+process.env.API_WEB_ORIGIN = "https://preview.example.test";
+
+const { default: app } = await import("../src/app.js");
+const { prisma } = await import("../src/lib/prisma.js");
+after(() => prisma.$disconnect());
+
+function call(path: string, method = "GET", accessToken?: string, data?: object) {
+  const headers = new Headers();
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  if (data) headers.set("Content-Type", "application/json");
+  return app.request(`/api/v1${path}`, { method, headers, body: data ? JSON.stringify(data) : undefined });
+}
+
+async function json(response: Response, status: number) {
+  assert.equal(response.status, status);
+  return response.json();
+}
+
+test("public preview accepts browser login and keeps workspace data scoped to the session", async () => {
+  const preflight = await app.request("/api/v1/auth/login", {
+    method: "OPTIONS",
+    headers: {
+      Origin: process.env.API_WEB_ORIGIN!,
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "content-type"
+    }
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), process.env.API_WEB_ORIGIN);
+  assert.equal((await call("/people")).status, 401);
+
+  const password = "preview-test-password";
+  const email = `${randomUUID()}@example.test`;
+  const ownerRegistration = await json(await call("/auth/register", "POST", undefined, { email, password, displayName: "Preview Organizer", acceptedTerms: true }), 201);
+  const owner = await json(await call("/auth/login", "POST", undefined, { email, password }), 200);
+  const guest = await json(await call("/auth/register", "POST", undefined, { email: `${randomUUID()}@example.test`, password, displayName: "Another Organizer", acceptedTerms: true }), 201);
+  const invitee = await json(await call("/people", "POST", owner.accessToken, { displayName: "Example Contact", phone: "5550100" }), 201);
+  const group = await json(await call("/groups", "POST", owner.accessToken, { name: "Preview Group", memberNames: [invitee.displayName] }), 201);
+  const activity = await json(await call("/activities", "POST", owner.accessToken, {
+    title: "Preview Activity",
+    groupId: group.id,
+    personIds: [invitee.id],
+    receipts: [{ title: "Preview Receipt", amount: 1000, participantIds: [invitee.id], note: "Private receipt note" }]
+  }), 201);
+
+  const directory = await json(await call("/people", "GET", guest.accessToken), 200);
+  assert.deepEqual(directory.items.map((person: { id: string }) => person.id), [guest.person.id]);
+  assert.equal((await call(`/people/${invitee.id}`, "PATCH", guest.accessToken, { displayName: "Other name" })).status, 404);
+  assert.equal((await call(`/groups/${group.id}`, "PATCH", guest.accessToken, { name: "Other group" })).status, 404);
+  assert.equal((await call(`/activities/${activity.id}`, "PATCH", guest.accessToken, { title: "Overwrite activity" })).status, 404);
+  assert.equal((await call(`/activities/${activity.id}/receipts`, "GET", guest.accessToken)).status, 404);
+  const detail = await json(await call(`/activities/${activity.id}`, "GET", owner.accessToken), 200);
+  assert.equal(detail.invoices[0].note, "Private receipt note");
+  assert.equal((await call(`/receipts/${detail.invoices[0].id}`, "PATCH", guest.accessToken, { title: "Other receipt" })).status, 404);
+
+  const sharedDetail = await json(await call(`/activities/${activity.id}`), 200);
+  const sharedSummary = await json(await call(`/activities/${activity.id}/summary`), 200);
+  const signedInGuestView = await json(await call(`/activities/${activity.id}`, "GET", guest.accessToken), 200);
+  assert.deepEqual(signedInGuestView, sharedDetail);
+  assert.equal(sharedDetail.title, activity.title);
+  assert.equal(sharedSummary.totalCost, 1000);
+  assert.equal(sharedDetail.organizer.email, undefined);
+  assert.equal(sharedDetail.members.find((member: { id: string }) => member.id === invitee.id).phone, undefined);
+  assert.equal(sharedDetail.invoices[0].note, undefined);
+
+  const refresh = () => call("/auth/refresh", "POST", undefined, { refreshToken: ownerRegistration.refreshToken });
+  const rotations = await Promise.all([refresh(), refresh()]);
+  const [refreshed, parallelRefresh] = await Promise.all(rotations.map((result) => json(result, 200)));
+  assert.equal(parallelRefresh.accessToken, refreshed.accessToken);
+  assert.equal((await call("/me", "GET", ownerRegistration.accessToken)).status, 401);
+  assert.equal((await call("/me", "GET", refreshed.accessToken)).status, 200);
+  assert.equal((await call("/auth/logout", "POST", refreshed.accessToken, { refreshToken: refreshed.refreshToken })).status, 204);
+  assert.equal((await call("/me", "GET", refreshed.accessToken)).status, 401);
+});

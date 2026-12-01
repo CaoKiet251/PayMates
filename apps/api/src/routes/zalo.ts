@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { asString, actorIdFromRequest, getActor, prisma, readBody, unauthorized } from "./shared.js";
+import { activityAccess, asString, getActor, notFound, prisma, readBody, unauthorized } from "./shared.js";
 import { isValidZaloWebhook, sendZaloMessage, ZaloBotError } from "../integrations/zalo.js";
 
 export const zaloRoutes = new Hono();
@@ -18,31 +18,31 @@ zaloRoutes.post("/webhook", async (c) => {
 });
 
 zaloRoutes.post("/link", async (c) => {
-  const actorId = actorIdFromRequest(c.req.raw);
-  const actor = actorId ? await prisma.person.findUnique({ where: { id: actorId } }) : null;
+  const actor = await getActor(c.req.raw);
   if (!actor) return unauthorized(c);
   const input = await readBody(c.req.raw);
   const personId = asString(input.personId, actor.id);
   const chatId = asString(input.chatId);
   if (!chatId) return c.json({ code: "VALIDATION_ERROR", message: "chatId là bắt buộc." }, 422);
-  const person = await prisma.person.update({ where: { id: personId }, data: { zaloChatId: chatId } });
+  const person = await prisma.person.update({ where: { id: personId, OR: [{ id: actor.id }, { contactOwnerId: actor.id }] }, data: { zaloChatId: chatId } });
   return c.json({ id: person.id, zaloChatId: person.zaloChatId });
 });
 
 zaloRoutes.post("/send-reminder", async (c) => {
   const actor = await getActor(c.req.raw);
-  if (!actor || !actorIdFromRequest(c.req.raw)) return unauthorized(c);
+  if (!actor) return unauthorized(c);
   const input = await readBody(c.req.raw);
   const activityId = asString(input.activityId);
   const memberId = asString(input.memberId);
   const text = asString(input.text);
   if (!activityId || !memberId || !text) return c.json({ code: "VALIDATION_ERROR", message: "activityId, memberId và text là bắt buộc." }, 422);
 
-  const activity = await prisma.activity.findUnique({ where: { id: activityId }, include: { members: true } });
-  if (!activity || (activity.organizerPersonId !== actor.id && !activity.members.some((member: any) => member.personId === actor.id))) {
-    return c.json({ code: "FORBIDDEN", message: "Bạn không có quyền gửi nhắc cho hoạt động này." }, 403);
-  }
-  const member = await prisma.person.findUnique({ where: { id: memberId } });
+  const activity = await prisma.activity.findUnique({
+    where: { id: activityId, ...activityAccess(actor.id) },
+    select: { members: { where: { personId: memberId, status: "ACTIVE", removedAt: null }, select: { person: { select: { zaloChatId: true } } } } }
+  });
+  if (!activity?.members.length) return notFound(c);
+  const member = activity.members[0].person;
   if (!member?.zaloChatId) return c.json({ code: "ZALO_NOT_LINKED", message: "Thành viên chưa liên kết Zalo Bot." }, 422);
 
   try {

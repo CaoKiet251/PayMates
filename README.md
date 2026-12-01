@@ -106,7 +106,7 @@ Stack CDK v2 ở `infra/cdk/paymates.ts` mô tả PayMates tại Singapore (`ap-
 
 VPC chỉ có subnet cô lập trải trên hai Availability Zone. Lambda API và Lambda migration kết nối Aurora qua TLS và đọc Secrets Manager qua PrivateLink. Lambda migration chạy `prisma migrate deploy` trước khi CloudFormation cập nhật API. API gọi Lambda tích hợp qua PrivateLink để gửi request OpenAI hoặc Zalo. Lambda tích hợp chạy ngoài VPC, chỉ nhận invocation có quyền IAM và chỉ chuyển tiếp tới các endpoint đã định sẵn. VPC có 0 NAT Gateway và 0 Internet Gateway. [Lambda PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html)
 
-Stack dành cho preview. Một số route nghiệp vụ hiện chưa kiểm tra quyền theo người dùng đầy đủ. API Gateway chỉ nhận request từ dải IPv4 đã cấu hình, kể cả request từ trình duyệt và webhook. Dùng dữ liệu thử nghiệm trong môi trường này. Luồng Next.js rewrite cùng origin vẫn dùng khi chạy local và Docker Compose.
+Trang preview hỗ trợ đăng ký và đăng nhập từ mọi mạng qua IPv4 hoặc IPv6. API kiểm tra phiên đăng nhập và quyền đối với dữ liệu workspace. Liên kết quyết toán vẫn xem được qua URL chia sẻ. Dùng dữ liệu thử nghiệm trong môi trường preview. Luồng Next.js rewrite cùng origin vẫn dùng khi chạy local và Docker Compose.
 
 ### In cấu hình để duyệt
 
@@ -125,7 +125,7 @@ npx cdk synth --no-lookups -c allowedCidr=203.0.113.10/32
 
 ### Tạo hạ tầng
 
-Chạy ở thư mục gốc bằng Bash. Thay `203.0.113.10` bằng IPv4 public của mạng hoặc VPN sẽ truy cập ứng dụng. Dùng cùng giá trị `allowedCidr` cho các lần deploy tiếp theo đến khi cần đổi IP.
+Chạy ở thư mục gốc bằng Bash. Thay `203.0.113.10` bằng IPv4 public của mạng dùng để thiết lập liên kết Zalo. Giá trị `allowedCidr` chỉ giới hạn các route `POST /zalo/link` và `POST /zalo/webhook`.
 
 ```bash
 export AWS_REGION=ap-southeast-1
@@ -148,7 +148,7 @@ AMPLIFY_BRANCH=$(node -p "require('./cdk.out/outputs.json').PayMates.AmplifyBran
 aws amplify start-job --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-type RELEASE
 ```
 
-Sau khi Amplify báo thành công, mở `WebUrl` từ `cdk.out/outputs.json`. Kiểm tra hai endpoint từ mạng đã cho phép:
+Sau khi Amplify báo thành công, mở `WebUrl` từ `cdk.out/outputs.json`. Kiểm tra hai endpoint từ một mạng khác, chẳng hạn LTE:
 
 ```bash
 API_URL=$(node -p "require('./cdk.out/outputs.json').PayMates.ApiUrl")
@@ -162,11 +162,11 @@ curl -fsS "${API_URL%/}/api/v1/readyz"
 
 Mỗi lần push vào `aws`, GitHub Actions kiểm tra TypeScript và Prisma, triển khai stack `PayMates`, rồi phát hành frontend trên Amplify và chờ kết quả. CloudFormation áp dụng migration trước khi cập nhật API, theo thứ tự của stack CDK.
 
-Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provider của tài khoản AWS đã bootstrap. Stack lưu IPv4 preview trong SSM và cấp quyền deploy cho nhánh `aws` của repo này. Khi tạo lại `PayMatesCI`, truyền `PreviewCidr` và `AmplifyAppId` của môi trường đích.
+Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provider của tài khoản AWS đã bootstrap. Stack lưu dải IPv4 dùng cho cấu hình Zalo trong SSM và cấp quyền deploy cho nhánh `aws` của repo này. Khi tạo lại `PayMatesCI`, truyền `PreviewCidr` và `AmplifyAppId` của môi trường đích.
 
 ### Secrets, upload và chi phí
 
-- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo công cộng cần cơ chế ingress riêng vì API preview áp dụng giới hạn IP.
+- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo cần cơ chế ingress riêng để nhận callback từ mạng ngoài dải IP cấu hình.
 - API nhận ảnh OCR và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 - Hai interface endpoint trên hai Availability Zone tính phí theo giờ và theo dữ liệu. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
 

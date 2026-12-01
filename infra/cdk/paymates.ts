@@ -10,7 +10,7 @@ const app = new App();
 const allowedCidr: string | undefined = app.node.tryGetContext("allowedCidr");
 const [ip, prefix, extra] = (allowedCidr ?? "").split("/");
 if (!allowedCidr || !ip || !isIPv4(ip) || !prefix || !/^(2[4-9]|3[0-2])$/.test(prefix) || extra !== undefined) {
-  throw new Error("Set -c allowedCidr=<your public IPv4>/32. Prefixes /24 through /32 are supported.");
+  throw new Error("Set -c allowedCidr=<public IPv4>/32 for manual Zalo linking. Prefixes /24 through /32 are supported.");
 }
 
 const branchName: string = app.node.tryGetContext("githubBranch") ?? "aws";
@@ -190,11 +190,10 @@ integrationsSecret.grantRead(apiFn);
 integrationFn.grantInvoke(apiFn);
 apiFn.node.addDependency(migration, invokeEndpoint);
 
-// shortcut: restrict preview traffic at the gateway until the domain routes enforce authorization.
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {
   handler: apiFn,
   integrationOptions: { allowTestInvoke: false },
-  endpointTypes: [apigateway.EndpointType.REGIONAL],
+  endpointConfiguration: { types: [apigateway.EndpointType.REGIONAL], ipAddressType: apigateway.IpAddressType.DUAL_STACK },
   binaryMediaTypes: ["multipart/form-data"],
   policy: new iam.PolicyDocument({ statements: [
     new iam.PolicyStatement({
@@ -202,13 +201,16 @@ const api = new apigateway.LambdaRestApi(stack, "Gateway", {
     }),
     new iam.PolicyStatement({
       effect: iam.Effect.DENY,
-      actions: ["execute-api:Invoke"], principals: [new iam.AnyPrincipal()], resources: ["execute-api:/*"],
+      actions: ["execute-api:Invoke"], principals: [new iam.AnyPrincipal()],
+      resources: ["execute-api:/preview/POST/api/v1/zalo/webhook", "execute-api:/preview/POST/api/v1/zalo/link"],
       conditions: { NotIpAddress: { "aws:SourceIp": allowedCidr } }
     })
   ] }),
   deployOptions: { stageName: "preview", throttlingRateLimit: 20, throttlingBurstLimit: 40 }
 });
-api.latestDeployment?.addToLogicalId({ allowedCidr });
+// Finish deploying the authenticated backend before opening the gateway to all networks.
+(api.node.defaultChild as apigateway.CfnRestApi).node.addDependency(apiFn);
+api.latestDeployment?.addToLogicalId({ publicPreview: true, allowedCidr });
 const branch = new amplify.CfnBranch(stack, "WebBranch", {
   appId: hosting.attrAppId,
   branchName,
