@@ -149,7 +149,7 @@ export const AiCreateActivityModal: React.FC<AiCreateActivityModalProps> = ({
         stream.getTracks().forEach((track) => track.stop());
         setIsRecording(false);
         try {
-          const result = await paymatesApi.transcribe(new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' }));
+          const result = await paymatesApi.transcribe(audioChunksRef.current, recorder.mimeType);
           if (result.transcript) setPrompt((prev) => (prev ? `${prev} ${result.transcript}` : result.transcript));
           onNotify('Đã chuyển voice thành văn bản.', 'check', 'success');
         } catch (error) {

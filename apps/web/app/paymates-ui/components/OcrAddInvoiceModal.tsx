@@ -76,7 +76,7 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop()); setIsRecording(false); setIsProcessing(true);
         try {
-          const transcript = await paymatesApi.transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' }));
+          const transcript = await paymatesApi.transcribe(chunksRef.current, recorder.mimeType);
           applyDraft(await paymatesApi.parseReceiptText(transcript.transcript));
           onNotify('Đã chuyển voice thành hóa đơn nháp.', 'check_circle', 'success');
         } catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể phân tích voice.', 'error', 'error'); }
@@ -111,7 +111,7 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop()); setIsSplitRecording(false); setIsProcessing(true);
         try {
-          const result = await paymatesApi.transcribe(new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' }));
+          const result = await paymatesApi.transcribe(chunksRef.current, recorder.mimeType);
           setSplitInstruction((current) => current ? `${current} ${result.transcript}` : result.transcript);
           onNotify('Đã chuyển voice thành mô tả cách chia.', 'check_circle', 'success');
         } catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể nhận diện voice.', 'error', 'error'); }

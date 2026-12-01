@@ -28,7 +28,7 @@ jobs:
           npm ci
           npm run typecheck
           npm run db:validate
-          node --import tsx --test --test-isolation=none apps/api/test/openai.test.ts
+          node --import tsx --test --test-isolation=none apps/api/test/openai.test.ts apps/web/test/audio.test.ts
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           aws-region: ap-southeast-1

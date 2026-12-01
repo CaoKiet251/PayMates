@@ -80,7 +80,9 @@ export const paymatesApi = {
   createReceipt(activityId: string, input: Record<string, unknown>) {
     return request<ApiReceipt>(`/activities/${activityId}/receipts`, { method: "POST", body: JSON.stringify(input) });
   },
-  async transcribe(audio: Blob) {
+  async transcribe(chunks: Blob[], recorderMimeType: string) {
+    // Firefox can leave recorder.mimeType empty when it produces Ogg audio.
+    const audio = new Blob(chunks, { type: chunks[0]?.type || recorderMimeType });
     checkUploadSize(audio, "Tệp ghi âm");
     const form = new FormData();
     form.append("audio", audio, "recording");
