@@ -16,6 +16,8 @@ model Person {
   passwordHash String?  @map("password_hash") @db.VarChar(255)
   phone       String?   @db.VarChar(32)
   zaloChatId  String?   @unique @map("zalo_chat_id") @db.VarChar(128)
+  zaloLinkCodeHash String? @unique @map("zalo_link_code_hash") @db.Char(64)
+  zaloLinkExpiresAt DateTime? @map("zalo_link_expires_at") @db.Timestamptz(3)
   bankName    String?   @map("bank_name") @db.VarChar(80)
   bankAccount String?   @map("bank_account") @db.VarChar(64)
   bankHolder  String?   @map("bank_holder") @db.VarChar(160)
@@ -90,6 +92,10 @@ model Activity {
   bankName          String?   @map("bank_name") @db.VarChar(80)
   bankAccount       String?   @map("bank_account") @db.VarChar(64)
   bankHolder        String?   @map("bank_holder") @db.VarChar(160)
+  zaloGroupChatId        String?   @map("zalo_group_chat_id") @db.VarChar(128)
+  zaloGroupLinkId        String?   @map("zalo_group_link_id") @db.Uuid
+  zaloGroupCodeHash      String?   @unique @map("zalo_group_code_hash") @db.Char(64)
+  zaloGroupCodeExpiresAt DateTime? @map("zalo_group_code_expires_at") @db.Timestamptz(3)
 
   savedGroup SavedGroup?      @relation(fields: [savedGroupId], references: [id], onDelete: SetNull)
   organizer  Person           @relation("ActivityOrganizer", fields: [organizerPersonId], references: [id], onDelete: Restrict)
