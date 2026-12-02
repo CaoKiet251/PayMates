@@ -5,6 +5,7 @@ import { formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
 import { QrCodeGraphic } from '../components/QrCodeGraphic';
 import { ZaloGroupReminderModal } from '../components/ZaloGroupReminderModal';
+import { PaymentAccountDialog, type PaymentAccount } from '../components/PaymentAccountDialog';
 
 interface ActivityDetailScreenProps {
   userName: string;
@@ -16,6 +17,7 @@ interface ActivityDetailScreenProps {
   onOpenPublicView: () => void;
   onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
   onMarkMemberPaid: (activityId: string, memberId: string) => void;
+  onSavePaymentAccount: (account: PaymentAccount) => Promise<void>;
   onResolveClarification: (activityId: string, invoiceId: string, participantIds: string[]) => void;
   onUpdateActivityTitle: (activityId: string, newTitle: string) => void;
   initialActiveTab?: 'members' | 'invoices';
@@ -33,6 +35,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   onOpenPublicView,
   onOpenVietQr,
   onMarkMemberPaid,
+  onSavePaymentAccount,
   onResolveClarification,
   onUpdateActivityTitle,
   initialActiveTab = 'invoices',
@@ -43,6 +46,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const [clarifyInvoiceId, setClarifyInvoiceId] = useState<string | null>(null);
   const [clarifyChoice, setClarifyChoice] = useState<'items' | 'equal'>('items');
   const [openZaloGroupActivityId, setOpenZaloGroupActivityId] = useState<string | null>(null);
+  const [openPaymentAccountActivityId, setOpenPaymentAccountActivityId] = useState<string | null>(null);
   const publicLink = typeof window === 'undefined'
     ? activity.shareSlug
     : activityShareUrl(activity.shareSlug, window.location.origin);
@@ -235,6 +239,12 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                   <span className="material-symbols-outlined text-[16px]">content_copy</span>
                   Sao chép link
                 </button>
+                {activity.canManagePaymentAccount && (
+                  <button type="button" onClick={() => setOpenPaymentAccountActivityId(activity.id)}
+                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs sm:text-[13px] transition-colors cursor-pointer shrink-0">
+                    Tài khoản nhận tiền
+                  </button>
+                )}
                 {activity.canSendZaloReminders && (
                   <button
                     type="button"
@@ -713,6 +723,9 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
 
       {openZaloGroupActivityId === activity.id && (
         <ZaloGroupReminderModal activityId={activity.id} onClose={() => setOpenZaloGroupActivityId(null)} />
+      )}
+      {openPaymentAccountActivityId === activity.id && (
+        <PaymentAccountDialog account={activity} onSave={onSavePaymentAccount} onClose={() => setOpenPaymentAccountActivityId(null)} />
       )}
     </ShellLayout>
   );

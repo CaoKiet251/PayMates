@@ -116,8 +116,8 @@ export const paymatesApi = {
   updatePerson(id: string, input: Record<string, unknown>) {
     return request<ApiPerson>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
-  repay(settlementId: string) {
-    return request<ApiSettlement>(`/settlements/${settlementId}/repayments`, { method: "POST", body: "{}" });
+  markMemberPaid(activityId: string, memberId: string) {
+    return request<{ ok: true }>(`/activities/${activityId}/settlements/mark-paid`, { method: "POST", body: JSON.stringify({ memberId }) });
   },
   createZaloGroupLinkCode(activityId: string) {
     return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST" });
@@ -140,8 +140,8 @@ export interface ApiMember extends ApiPerson { personId: string; initials: strin
 export interface ApiGroup { id: string; name: string; description?: string | null; emoji?: string | null; memberCount: number; memberNames: string[]; members: ApiPerson[]; }
 export interface ApiReceipt { id: string; code: string; title: string; merchantName?: string | null; amount: number; status: string; imageUrl?: string | null; payerId: string; payerName: string; participantIds: string[]; items: Array<{ id: string; name: string; amount: number; participantIds: string[] }>; }
 export interface ApiActivity { id: string; title: string; description?: string | null; status: string; startsAt?: string | null; totalCost: number; organizer: ApiPerson; totalMembers: number; members: ApiMember[]; invoiceCount: number; }
-export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; canSendZaloReminders?: boolean; zaloGroup?: ZaloGroupState; invoices: ApiReceipt[]; }
-export interface ApiSummary { activityId: string; totalCost: number; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
+export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; canSendZaloReminders?: boolean; canManagePaymentAccount?: boolean; zaloGroup?: ZaloGroupState; invoices: ApiReceipt[]; }
+export interface ApiSummary { activityId: string; totalCost: number; paymentReady: boolean; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; amountDue: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
 export interface ApiSettlement { id: string; debtorId: string; creditorId: string; amount: number; status: string; paidAt?: string | null; }
 export interface ApiReceiptDraft {
   title: string;

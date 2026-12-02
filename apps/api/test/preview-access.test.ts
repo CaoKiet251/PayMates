@@ -23,6 +23,48 @@ async function json(response: Response, status: number) {
   return response.json();
 }
 
+test("public settlement uses item shares and stops requesting amounts already received", async () => {
+  const password = "preview-vietqr-password";
+  const owner = await json(await call("/auth/register", "POST", undefined, { email: `${randomUUID()}@example.test`, password, displayName: "Settlement Owner", acceptedTerms: true }), 201);
+  const outsider = await json(await call("/auth/register", "POST", undefined, { email: `${randomUUID()}@example.test`, password, displayName: "Outsider", acceptedTerms: true }), 201);
+  const member = await json(await call("/people", "POST", owner.accessToken, { displayName: "Payer" }), 201);
+  const activity = await json(await call("/activities", "POST", owner.accessToken, {
+    title: "Settlement QR Test", personIds: [member.id],
+    receipts: [{ title: "Unequal invoice", amount: 100001, participantIds: [owner.person.id, member.id], items: [
+      { name: "Organizer's item", amount: 63000, participantIds: [owner.person.id] },
+      { name: "Member's item", amount: 37001, participantIds: [member.id] },
+    ] }],
+  }), 201);
+  const path = `/activities/${activity.id}`;
+  const bank = { bankName: "Techcombank", bankAccount: "00123456789", bankHolder: "SETTLEMENT OWNER" };
+  assert.equal((await call(path, "PATCH", outsider.accessToken, bank)).status, 404);
+  await json(await call(path, "PATCH", owner.accessToken, bank), 200);
+  const detail = await json(await call(path), 200);
+  assert.equal(detail.bankAccount, bank.bankAccount);
+  assert.equal(detail.canManagePaymentAccount, undefined);
+  const summary = async () => json(await call(`${path}/summary`), 200);
+  const payable = (response: { members: Array<{ id: string; amountDue: number }> }) => response.members.find((item) => item.id === member.id)?.amountDue;
+  const initial = await summary();
+  assert.equal(initial.paymentReady, true);
+  assert.equal(payable(initial), 37001);
+
+  const partial = await json(await call(`${path}/settlements/send`, "POST", owner.accessToken, { debtorId: member.id, creditorId: owner.person.id, amount: 7000 }), 201);
+  await json(await call(`/settlements/${partial.id}/repayments`, "POST", owner.accessToken), 200);
+  assert.equal(payable(await summary()), 30001);
+  const confirm = (token: string) => call(`${path}/settlements/mark-paid`, "POST", token, { memberId: member.id });
+  assert.equal((await confirm(outsider.accessToken)).status, 404);
+  const responses = await Promise.all([confirm(owner.accessToken), confirm(owner.accessToken)]);
+  assert.deepEqual(responses.map((response) => response.status), [200, 200]);
+  assert.equal(payable(await summary()), 0);
+  const records = await prisma.settlement.findMany({ where: { activityId: activity.id, debtorId: member.id, status: "PAID" } });
+  assert.deepEqual(records.map((item) => item.amount).sort((a, b) => a - b), [7000, 30001]);
+
+  const draft = await json(await call(`${path}/receipts`, "POST", owner.accessToken, { title: "Unapproved receipt", amount: 1000, status: "CLARIFICATION", participantIds: [member.id] }), 201);
+  assert.ok(draft.id);
+  assert.equal((await summary()).paymentReady, false);
+  assert.equal((await confirm(owner.accessToken)).status, 409);
+});
+
 test("public preview accepts browser login and keeps workspace data scoped to the session", async () => {
   const preflight = await app.request("/api/v1/auth/login", {
     method: "OPTIONS",

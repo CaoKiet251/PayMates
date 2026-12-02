@@ -56,6 +56,7 @@ async function activityDetail(activityId: string, actorId?: string) {
     id: activity.id, title: activity.title, description: activity.description, startsAt: activity.startsAt, status: activity.status.toLowerCase(),
     organizer: actorId ? contactView(activity.organizer, actorId) : personNameView(activity.organizer),
     bankName: activity.bankName, bankAccount: activity.bankAccount, bankHolder: activity.bankHolder,
+    canManagePaymentAccount: isOrganizer || undefined,
     canSendZaloReminders: isOrganizer || undefined,
     zaloGroup: isOrganizer ? zaloGroupView(activity) : undefined,
     members: activity.members.map((member: any) => {
