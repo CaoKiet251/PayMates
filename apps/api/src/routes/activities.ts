@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { activityAccess, asString, contactView, getActor, memberView, notFound, personNameView, prisma, readBody, receiptView, unauthorized, workspacePeople } from "./shared.js";
+import { zaloGroupView } from "./zalo-groups.js";
 
 export const activityRoutes = new Hono();
 
@@ -50,11 +51,24 @@ activityRoutes.patch("/:activityId", async (c) => {
 async function activityDetail(activityId: string, actorId?: string) {
   const activity = await prisma.activity.findUnique({ where: { id: activityId, ...(actorId ? activityAccess(actorId) : {}) }, include: { organizer: true, members: { include: { person: true } }, receipts: { include: { payer: true, participants: true, items: { include: { participants: true } } } } } });
   if (!activity) return null;
+  const isOrganizer = actorId === activity.organizerPersonId;
   return {
     id: activity.id, title: activity.title, description: activity.description, startsAt: activity.startsAt, status: activity.status.toLowerCase(),
     organizer: actorId ? contactView(activity.organizer, actorId) : personNameView(activity.organizer),
     bankName: activity.bankName, bankAccount: activity.bankAccount, bankHolder: activity.bankHolder,
-    members: activity.members.map((member: any) => ({ ...memberView(member), phone: actorId ? member.person.phone : undefined })),
+    canManagePaymentAccount: isOrganizer || undefined,
+    canSendZaloReminders: isOrganizer || undefined,
+    zaloGroup: isOrganizer ? zaloGroupView(activity) : undefined,
+    members: activity.members.map((member: any) => {
+      const person = member.person;
+      const canRemind = isOrganizer && member.status === "ACTIVE" && member.removedAt === null;
+      return {
+        ...memberView(member),
+        phone: actorId ? person.phone : undefined,
+        zaloLinked: canRemind ? Boolean(person.zaloChatId) : undefined,
+        canLinkZalo: canRemind ? person.id === actorId || person.contactOwnerId === actorId || (!person.accountKey && !person.contactOwnerId) : undefined,
+      };
+    }),
     invoices: activity.receipts.map((receipt: any) => ({ ...receiptView(receipt), note: actorId ? receipt.note : undefined })),
     totalCost: activity.receipts.reduce((sum: number, receipt: any) => sum + receipt.amount, 0)
   };

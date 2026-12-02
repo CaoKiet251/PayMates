@@ -40,6 +40,8 @@ services:
       HOST: 0.0.0.0
       PORT: 3001
       DATABASE_URL: postgresql://${POSTGRES_USER:-paymates}:${POSTGRES_PASSWORD:-paymates}@postgres:5432/${POSTGRES_DB:-paymates}?schema=public
+      ZALO_BOT_TOKEN: ${ZALO_BOT_TOKEN:-}
+      ZALO_WEBHOOK_SECRET: ${ZALO_WEBHOOK_SECRET:-}
     ports:
       - "3001:3001"
     depends_on:

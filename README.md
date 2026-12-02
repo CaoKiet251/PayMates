@@ -125,7 +125,7 @@ npx cdk synth --no-lookups -c allowedCidr=203.0.113.10/32
 
 ### Tạo hạ tầng
 
-Chạy ở thư mục gốc bằng Bash. Thay `203.0.113.10` bằng IPv4 public của mạng dùng để thiết lập liên kết Zalo. Giá trị `allowedCidr` chỉ giới hạn các route `POST /zalo/link` và `POST /zalo/webhook`.
+Chạy ở thư mục gốc bằng Bash. Thay `203.0.113.10` bằng IPv4 public của mạng dùng để thiết lập liên kết Zalo thủ công qua `POST /api/v1/zalo/link`. Route `POST /api/v1/zalo/webhook` nhận callback từ Zalo và xác thực bằng `ZALO_WEBHOOK_SECRET`.
 
 ```bash
 export AWS_REGION=ap-southeast-1
@@ -166,9 +166,17 @@ Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provide
 
 ### Secrets, upload và chi phí
 
-- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo. Webhook Zalo cần cơ chế ingress riêng để nhận callback từ mạng ngoài dải IP cấu hình.
+- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo.
 - API nhận ảnh OCR và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 - Hai interface endpoint trên hai Availability Zone tính phí theo giờ và theo dữ liệu. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
+
+### Nhắc thanh toán qua Zalo Bot
+
+1. Tạo bot trong Zalo Bot Creator. Đặt `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET` ở API server qua `.env` khi chạy local hoặc qua `IntegrationsSecretArn` trên AWS. [Tài liệu Zalo Bot Platform](https://bot.zapps.me/docs/)
+2. Sau khi Amplify phát hành thành công, workflow `deploy-aws.yml` đọc `IntegrationsSecretArn`, kiểm tra callback bằng `ZALO_WEBHOOK_SECRET`, rồi gọi `setWebhook` với `ZaloWebhookUrl`. Bước này đạt khi Zalo trả `verification.ok = true`. Workflow bỏ qua đăng ký nếu cả hai giá trị Zalo đều để trống và báo lỗi nếu chỉ có một giá trị. Khi deploy thủ công hoặc thử qua HTTPS tunnel, dùng URL callback của môi trường đó và truyền cùng `ZALO_WEBHOOK_SECRET` vào `secret_token`. [Tài liệu setWebhook](https://bot.zapps.me/docs/apis/setWebhook/)
+3. Người tổ chức chọn **Gửi vào nhóm Zalo** trong chi tiết hoạt động và tạo mã liên kết. Mời bot vào nhóm đích, rồi chọn `@` và bot trong Zalo trước khi dán `link-group <mã>` vào cùng tin nhắn. Quay lại PayMates hoặc bấm **Kiểm tra liên kết**, xem trước tin và bấm **Gửi vào nhóm**.
+
+Mỗi hoạt động có một nhóm liên kết. Tin nhóm dẫn tới bảng quyết toán chung `/p/<activityId>` trên `API_WEB_ORIGIN` (mặc định `http://localhost:3000` khi phát triển local). Đặt biến này thành URL HTTPS của web thử nếu người nhận mở từ thiết bị khác. CDK đặt `NEXT_PUBLIC_WEB_BASE_URL` theo tên miền Amplify để giao diện dùng cùng tên miền khi sao chép link.
 
 ## Hợp đồng API
 

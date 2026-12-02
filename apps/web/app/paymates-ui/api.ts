@@ -116,21 +116,32 @@ export const paymatesApi = {
   updatePerson(id: string, input: Record<string, unknown>) {
     return request<ApiPerson>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
-  repay(settlementId: string) {
-    return request<ApiSettlement>(`/settlements/${settlementId}/repayments`, { method: "POST", body: "{}" });
+  markMemberPaid(activityId: string, memberId: string) {
+    return request<{ ok: true }>(`/activities/${activityId}/settlements/mark-paid`, { method: "POST", body: JSON.stringify({ memberId }) });
   },
-  sendZaloReminder(input: { activityId: string; memberId: string; text: string }) {
-    return request<{ ok: boolean; memberId: string }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
+  createZaloGroupLinkCode(activityId: string) {
+    return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST" });
+  },
+  unlinkZaloGroup(activityId: string, linkId: string) {
+    return request<{ ok: true }>(`/zalo/activities/${activityId}/group-unlink`, { method: "POST", body: JSON.stringify({ linkId }) });
+  },
+  sendZaloGroupReminder(activityId: string, input: { requestId: string; linkId: string; previewHash: string }) {
+    return request<ZaloGroupDelivery>(`/zalo/activities/${activityId}/group-reminder`, { method: "POST", body: JSON.stringify(input) });
   },
 };
 
+export type ZaloGroupState = { status: "unlinked" } | { status: "pending"; expiresAt: string }
+  | { status: "linked"; linkId: string; text: string; previewHash: string };
+type ZaloGroupDelivery = { status: "sending" | "unconfirmed" } | { status: "sent"; messageId: string }
+  | { status: "failed"; message: string };
+
 export interface ApiPerson { id: string; name: string; displayName: string; email?: string | null; phone?: string | null; bank?: string | null; accountNumber?: string | null; accountHolder?: string | null; }
-export interface ApiMember extends ApiPerson { personId: string; initials: string; role: string; status: string; }
+export interface ApiMember extends ApiPerson { personId: string; initials: string; role: string; status: string; zaloLinked?: boolean; canLinkZalo?: boolean; }
 export interface ApiGroup { id: string; name: string; description?: string | null; emoji?: string | null; memberCount: number; memberNames: string[]; members: ApiPerson[]; }
 export interface ApiReceipt { id: string; code: string; title: string; merchantName?: string | null; amount: number; status: string; imageUrl?: string | null; payerId: string; payerName: string; participantIds: string[]; items: Array<{ id: string; name: string; amount: number; participantIds: string[] }>; }
 export interface ApiActivity { id: string; title: string; description?: string | null; status: string; startsAt?: string | null; totalCost: number; organizer: ApiPerson; totalMembers: number; members: ApiMember[]; invoiceCount: number; }
-export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; invoices: ApiReceipt[]; }
-export interface ApiSummary { activityId: string; totalCost: number; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
+export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; canSendZaloReminders?: boolean; canManagePaymentAccount?: boolean; zaloGroup?: ZaloGroupState; invoices: ApiReceipt[]; }
+export interface ApiSummary { activityId: string; totalCost: number; paymentReady: boolean; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; amountDue: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
 export interface ApiSettlement { id: string; debtorId: string; creditorId: string; amount: number; status: string; paidAt?: string | null; }
 export interface ApiReceiptDraft {
   title: string;

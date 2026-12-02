@@ -79,6 +79,20 @@ const database = new rds.DatabaseCluster(stack, "Database", {
 const integrationsSecret = new secretsmanager.Secret(stack, "IntegrationsSecret", {
   secretStringValue: SecretValue.unsafePlainText("{}")
 });
+if (app.node.tryGetContext("registerZaloWebhook") === "true") {
+  const deployRoleArn = stack.formatArn({
+    service: "iam", region: "", resource: "role", resourceName: "PayMatesGitHubDeploy", arnFormat: ArnFormat.SLASH_RESOURCE_NAME
+  });
+  new secretsmanager.CfnResourcePolicy(stack, "ZaloWebhookRegistrationAccess", {
+    secretId: integrationsSecret.secretArn,
+    blockPublicPolicy: true,
+    resourcePolicy: new iam.PolicyDocument({ statements: [new iam.PolicyStatement({
+      principals: [new iam.ArnPrincipal(deployRoleArn)],
+      actions: ["secretsmanager:GetSecretValue"],
+      resources: [integrationsSecret.secretArn],
+    })] }).toJSON(),
+  });
+}
 const documents = new s3.Bucket(stack, "Documents", {
   blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
   encryption: s3.BucketEncryption.S3_MANAGED,
@@ -202,7 +216,7 @@ const api = new apigateway.LambdaRestApi(stack, "Gateway", {
     new iam.PolicyStatement({
       effect: iam.Effect.DENY,
       actions: ["execute-api:Invoke"], principals: [new iam.AnyPrincipal()],
-      resources: ["execute-api:/preview/POST/api/v1/zalo/webhook", "execute-api:/preview/POST/api/v1/zalo/link"],
+      resources: ["execute-api:/preview/POST/api/v1/zalo/link"],
       conditions: { NotIpAddress: { "aws:SourceIp": allowedCidr } }
     })
   ] }),
@@ -210,19 +224,23 @@ const api = new apigateway.LambdaRestApi(stack, "Gateway", {
 });
 // Finish deploying the authenticated backend before opening the gateway to all networks.
 (api.node.defaultChild as apigateway.CfnRestApi).node.addDependency(apiFn);
-api.latestDeployment?.addToLogicalId({ publicPreview: true, allowedCidr });
+api.latestDeployment?.addToLogicalId({ publicPreview: true, allowedCidr, publicZaloWebhook: true });
 const branch = new amplify.CfnBranch(stack, "WebBranch", {
   appId: hosting.attrAppId,
   branchName,
   framework: "Next.js - SSR",
   stage: "PRODUCTION",
   enableAutoBuild: false,
-  environmentVariables: [{ name: "NEXT_PUBLIC_API_BASE_URL", value: api.url }]
+  environmentVariables: [
+    { name: "NEXT_PUBLIC_API_BASE_URL", value: api.url },
+    { name: "NEXT_PUBLIC_WEB_BASE_URL", value: webUrl }
+  ]
 });
 
 new CfnOutput(stack, "AmplifyAppId", { value: hosting.attrAppId });
 new CfnOutput(stack, "AmplifyBranch", { value: branch.branchName });
 new CfnOutput(stack, "WebUrl", { value: webUrl });
+new CfnOutput(stack, "ZaloWebhookUrl", { value: `${webUrl}/api/v1/zalo/webhook` });
 new CfnOutput(stack, "ApiUrl", { value: api.url });
 new CfnOutput(stack, "ApiFunctionName", { value: apiFn.functionName });
 new CfnOutput(stack, "IntegrationsSecretArn", { value: integrationsSecret.secretArn });
