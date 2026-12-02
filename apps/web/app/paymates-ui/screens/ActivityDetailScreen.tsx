@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { Activity, MemberSettlement, ScreenId } from '../types';
+import { activityShareUrl } from '../share-link';
+import { Activity, ScreenId } from '../types';
 import { formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
 import { QrCodeGraphic } from '../components/QrCodeGraphic';
+import { ZaloGroupReminderModal } from '../components/ZaloGroupReminderModal';
 
 interface ActivityDetailScreenProps {
   userName: string;
@@ -14,7 +16,6 @@ interface ActivityDetailScreenProps {
   onOpenPublicView: () => void;
   onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
   onMarkMemberPaid: (activityId: string, memberId: string) => void;
-  onSendZaloReminder: (activityId: string, memberId: string, text: string) => Promise<boolean>;
   onResolveClarification: (activityId: string, invoiceId: string, participantIds: string[]) => void;
   onUpdateActivityTitle: (activityId: string, newTitle: string) => void;
   initialActiveTab?: 'members' | 'invoices';
@@ -32,7 +33,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   onOpenPublicView,
   onOpenVietQr,
   onMarkMemberPaid,
-  onSendZaloReminder,
   onResolveClarification,
   onUpdateActivityTitle,
   initialActiveTab = 'invoices',
@@ -42,11 +42,10 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'members' | 'invoices'>(initialActiveTab);
   const [clarifyInvoiceId, setClarifyInvoiceId] = useState<string | null>(null);
   const [clarifyChoice, setClarifyChoice] = useState<'items' | 'equal'>('items');
-  const [reminderMember, setReminderMember] = useState<MemberSettlement | null>(null);
-  const [reminderText, setReminderText] = useState('');
+  const [openZaloGroupActivityId, setOpenZaloGroupActivityId] = useState<string | null>(null);
   const publicLink = typeof window === 'undefined'
     ? activity.shareSlug
-    : new URL(activity.shareSlug, window.location.origin).toString();
+    : activityShareUrl(activity.shareSlug, window.location.origin);
 
   const clarifyInvoice = activity.invoices.find((invoice) => invoice.id === clarifyInvoiceId);
   const invoiceParticipantIds = clarifyInvoice?.participantIds || [];
@@ -60,14 +59,6 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const selectedClarificationIds = clarifyChoice === 'items' ? suggestedParticipantIds : equalParticipantIds;
   const selectedClarificationMembers = activity.members.filter((member) => selectedClarificationIds.includes(member.id));
   const clarificationPerPerson = Math.round((clarifyInvoice?.amount || 0) / Math.max(1, selectedClarificationIds.length));
-
-  const openReminder = (member: MemberSettlement) => {
-    setReminderMember(member);
-    const owe = formatVnd(Math.abs(member.netBalance || member.shouldPay));
-    setReminderText(
-      `Alo ${member.name} ơi, hoạt động "${activity.title}" đã tổng kết xong rồi nè. Phần của bạn còn ${owe}, bạn quét VietQR 1-chạm qua link này cho tiện nhé: ${publicLink}?payer=${member.initials} Cảm ơn bạn nhiều nha!`
-    );
-  };
 
   const progressRatio = Math.min(
     100,
@@ -244,16 +235,16 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                   <span className="material-symbols-outlined text-[16px]">content_copy</span>
                   Sao chép link
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onNotify('Đã mở hộp thoại chia sẻ bảng quyết toán qua Zalo nhóm!', 'chat', 'success')
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs sm:text-[13px] transition-colors flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <span className="material-symbols-outlined text-[16px]">chat</span>
-                  Gửi qua Zalo
-                </button>
+                {activity.canSendZaloReminders && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenZaloGroupActivityId(activity.id)}
+                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs sm:text-[13px] transition-colors flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">group</span>
+                    Gửi vào nhóm Zalo
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -463,22 +454,13 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                               QR nhận
                             </button>
                           ) : m.paidStatus === 'unpaid' ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => openReminder(m)}
-                                className="px-2.5 py-1 rounded-lg bg-[#FFFBEB] text-[#B45309] hover:bg-[#B45309] hover:text-white font-semibold text-xs transition-colors cursor-pointer"
-                              >
-                                Nhắc
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onMarkMemberPaid(activity.id, m.id)}
-                                className="px-2.5 py-1 rounded-lg bg-[#059669] text-white hover:bg-[#083E36] font-semibold text-xs transition-colors shadow-xs cursor-pointer"
-                              >
-                                Đã thu
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onMarkMemberPaid(activity.id, m.id)}
+                              className="px-2.5 py-1 rounded-lg bg-[#059669] text-white hover:bg-[#083E36] font-semibold text-xs transition-colors shadow-xs cursor-pointer"
+                            >
+                              Đã thu
+                            </button>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[#059669] font-semibold text-xs">
                               <span className="material-symbols-outlined text-[15px]">verified</span>
@@ -729,115 +711,9 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
         </div>
       )}
 
-      {/* REMINDER MODAL */}
-      {reminderMember && (
-        <div
-          id="modal-reminder"
-          className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4"
-          onClick={() => setReminderMember(null)}
-        >
-          <div
-            className="bg-white rounded-xl max-w-md w-full shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#00463b] px-5 py-4 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-[20px]">send_time_extension</span>
-                </div>
-                <div>
-                  <h3 className="font-headline text-[17px] font-semibold text-white">
-                    Gửi lời nhắc thanh toán
-                  </h3>
-                  <p className="text-xs text-[#8fd6c6]">Tin nhắn tự động kèm liên kết 1-chạm</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReminderMember(null)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-white/20 text-white cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-            <div className="p-5 flex flex-col gap-4">
-              <div className="flex items-center gap-3 p-3 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
-                <div className="w-10 h-10 rounded-full bg-[#d5e0f8] text-[#586377] flex items-center justify-center font-bold">
-                  {reminderMember.initials}
-                </div>
-                <div className="flex flex-col">
-                  <span className="font-bold text-[#0b1c30]">{reminderMember.name}</span>
-                  <span className="text-xs text-[#545f73]">
-                    Số tiền cần thanh toán:{' '}
-                    <strong className="text-[#E11D48] font-mono-num">
-                      {formatVnd(Math.abs(reminderMember.netBalance))}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs text-[#0b1c30] mb-1 font-semibold">
-                  Nội dung tin nhắn mẫu:
-                </label>
-                <textarea
-                  value={reminderText}
-                  onChange={(e) => setReminderText(e.target.value)}
-                  className="w-full h-28 p-3 rounded-lg border border-[#E2E8F0] text-xs focus:border-[#00463b] focus:outline-none resize-none"
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNotify(`Đã gửi nhắc thanh toán qua Zalo tới ${reminderMember.name}!`, 'chat', 'success');
-                    setReminderMember(null);
-                  }}
-                  className="hidden"
-                >
-                  <span className="material-symbols-outlined text-[18px]">chat</span>
-                  Gửi nhanh qua tin nhắn Zalo
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const sent = await onSendZaloReminder(activity.id, reminderMember.id, reminderText);
-                    if (sent) setReminderMember(null);
-                  }}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#0068FF] text-white font-semibold text-sm hover:opacity-90 cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[18px]">chat</span>
-                  Gửi qua Zalo Bot
-                </button>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNotify(`Đã gửi SMS tới ${reminderMember.phone}`, 'sms', 'success');
-                      setReminderMember(null);
-                    }}
-                    className="flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#e5eeff] text-[#0b1c30] font-semibold text-xs hover:bg-[#dce9ff] cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">sms</span> Gửi qua SMS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(reminderText);
-                      onNotify('Đã sao chép lời nhắn!', 'content_copy', 'success');
-                    }}
-                    className="flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#e5eeff] text-[#0b1c30] font-semibold text-xs hover:bg-[#dce9ff] cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">content_copy</span> Sao
-                    chép lời nhắn
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+      {openZaloGroupActivityId === activity.id && (
+        <ZaloGroupReminderModal activityId={activity.id} onClose={() => setOpenZaloGroupActivityId(null)} />
       )}
-
-
     </ShellLayout>
   );
 };

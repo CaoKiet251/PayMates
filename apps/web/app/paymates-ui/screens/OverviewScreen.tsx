@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Activity, ActivityStatus, ScreenId } from '../types';
 import { formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
+import { activityShareUrl } from '../share-link';
 
 interface OverviewScreenProps {
   userName: string;
@@ -506,7 +507,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const publicLink = new URL(drawerActivity.shareSlug, window.location.origin).toString();
+                      const publicLink = activityShareUrl(drawerActivity.shareSlug, window.location.origin);
                       navigator.clipboard?.writeText(publicLink);
                       onNotify(`Đã sao chép link: ${publicLink}`, 'content_copy', 'success');
                     }}

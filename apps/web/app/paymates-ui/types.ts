@@ -72,6 +72,7 @@ export interface Activity {
   progressPercent: number;
   aiNoticeTitle?: string;
   aiNoticeDesc?: string;
+  canSendZaloReminders?: boolean;
   members: MemberSettlement[];
   invoices: Invoice[];
 }

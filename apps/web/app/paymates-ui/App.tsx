@@ -141,7 +141,7 @@ function mapActivity(detail: ApiActivityDetail, summary?: ApiSummary): Activity 
   return {
     id: detail.id, title: detail.title, groupName: detail.description || 'Hoạt động PayMates', dateRange: detail.startsAt ? new Date(detail.startsAt).toLocaleDateString('vi-VN') : 'Chưa đặt ngày',
     organizerName: detail.organizer.name, organizerPhone: detail.organizer.phone || '', bankName: detail.bankName || '', bankAccount: detail.bankAccount || '', bankHolder: detail.bankHolder || '', shareSlug: `/p/${detail.id}`,
-    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary?.totalCost ?? detail.totalCost, advancePaid: organizer?.advancePaid || 0, needToRecover, collectedAmount,
+    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary?.totalCost ?? detail.totalCost, advancePaid: organizer?.advancePaid || 0, needToRecover, collectedAmount, canSendZaloReminders: detail.canSendZaloReminders,
     settledCount: summary?.settledCount || members.filter((member) => member.paidStatus !== 'unpaid').length, totalMembers: members.length, progressPercent: Math.round(((summary?.settledCount || 0) / Math.max(1, members.length)) * 100), members, invoices,
   };
 }
@@ -527,17 +527,6 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     );
   };
 
-  const handleSendZaloReminder = async (activityId: string, memberId: string, text: string) => {
-    try {
-      await paymatesApi.sendZaloReminder({ activityId, memberId, text });
-      notify('Đã gửi lời nhắc thanh toán qua Zalo.', 'chat', 'success');
-      return true;
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Không gửi được lời nhắc qua Zalo.', 'error', 'error');
-      return false;
-    }
-  };
-
   const handleResolveClarification = async (
     activityId: string,
     invoiceId: string,
@@ -813,7 +802,6 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
             setVietQr({ isOpen: true, amountText, payerText, memo })
           }
           onMarkMemberPaid={handleMarkMemberPaid}
-          onSendZaloReminder={handleSendZaloReminder}
           onResolveClarification={handleResolveClarification}
           onUpdateActivityTitle={async (actId, title) => {
             try {
