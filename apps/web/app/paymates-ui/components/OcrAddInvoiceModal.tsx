@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Invoice, InvoiceItem, MemberSettlement } from '../types';
 import { formatNumberVnd, formatVnd } from '../data/seedData';
 import { paymatesApi } from '../api';
+import type { AiInvoiceDraft } from '../agent/activityDraft';
 
 interface OcrAddInvoiceModalProps {
   isOpen: boolean;
@@ -11,11 +12,12 @@ interface OcrAddInvoiceModalProps {
   nextCodeNumber: number;
   onSaveInvoice: (invoice: Invoice, isDraft?: boolean) => void;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
+  onDraftReady?: (draft: Omit<AiInvoiceDraft, 'activityId' | 'version'>) => void;
 }
 
 interface EditableItem { id: string; name: string; amount: number; participantIds: string[]; }
 
-export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, onClose, members, initialFile, nextCodeNumber, onSaveInvoice, onNotify }) => {
+export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, onClose, members, initialFile, nextCodeNumber, onSaveInvoice, onNotify, onDraftReady }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -49,19 +51,21 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
   const total = items.reduce((sum, item) => sum + Math.max(0, Number(item.amount) || 0), 0);
   const allMemberIds = members.map((member) => member.id);
 
-  const applyDraft = (draft: { title: string; merchantName?: string | null; code?: string | null; purchasedAt?: string | null; items: Array<{ name: string; amount: number }> }) => {
+  const applyDraft = (draft: { title: string; merchantName?: string | null; code?: string | null; purchasedAt?: string | null; items: Array<{ name: string; amount: number }> }, source: 'image' | 'voice') => {
+    const nextItems = draft.items.map((item, index) => ({ id: `ocr-${Date.now()}-${index}`, name: item.name, amount: Math.max(0, Math.round(item.amount)), participantIds: [...allMemberIds] }));
     setTitle(draft.title || 'Hóa đơn mới');
     setMerchantName(draft.merchantName || '');
     setReceiptCode(draft.code || `HD #${nextCodeNumber}`);
     setTimestamp(draft.purchasedAt || new Date().toLocaleString('vi-VN'));
-    setItems(draft.items.map((item, index) => ({ id: `ocr-${Date.now()}-${index}`, name: item.name, amount: Math.max(0, Math.round(item.amount)), participantIds: [...allMemberIds] })));
+    setItems(nextItems);
     setStep('review');
+    onDraftReady?.({ title: draft.title || 'Hóa đơn mới', merchantName: draft.merchantName || '', amount: nextItems.reduce((sum, item) => sum + item.amount, 0), payerId: payerId || members[0]?.id || '', participantIds: allMemberIds, items: nextItems.map(({ name, amount, participantIds }) => ({ name, amount, participantIds })), source });
   };
 
   const runOcr = async (file: File) => {
     if (!file.type.startsWith('image/')) { onNotify('Vui lòng chọn file ảnh hóa đơn.', 'error', 'error'); return; }
     setImagePreview(URL.createObjectURL(file)); setIsProcessing(true); onNotify('AI đang đọc hóa đơn...', 'document_scanner');
-    try { applyDraft(await paymatesApi.ocrReceipt(file)); onNotify('Đã đọc hóa đơn thành công.', 'check_circle', 'success'); }
+    try { applyDraft(await paymatesApi.ocrReceipt(file), 'image'); onNotify('Đã đọc hóa đơn thành công.', 'check_circle', 'success'); }
     catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể đọc hóa đơn.', 'error', 'error'); }
     finally { setIsProcessing(false); }
   };
@@ -77,7 +81,7 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
         stream.getTracks().forEach((track) => track.stop()); setIsRecording(false); setIsProcessing(true);
         try {
           const transcript = await paymatesApi.transcribe(chunksRef.current, recorder.mimeType);
-          applyDraft(await paymatesApi.parseReceiptText(transcript.transcript));
+          applyDraft(await paymatesApi.parseReceiptText(transcript.transcript), 'voice');
           onNotify('Đã chuyển voice thành hóa đơn nháp.', 'check_circle', 'success');
         } catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể phân tích voice.', 'error', 'error'); }
         finally { setIsProcessing(false); }

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { AiProviderError, parseActivity, parseReceiptImage, parseReceiptText, splitItems, transcribeAudio } from "../ai/openai.js";
+import { AiProviderError, createRealtimeClientSecret, parseActivity, parseReceiptImage, parseReceiptText, splitItems, transcribeAudio } from "../ai/openai.js";
 import { getActor, readBody, unauthorized } from "./shared.js";
 
 export const aiRoutes = new Hono();
@@ -18,6 +18,13 @@ aiRoutes.post("/transcribe", async (c) => {
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "audio là bắt buộc." }, 422);
     return c.json(await transcribeAudio(input, String(form?.get("language") || "vi")));
   } catch (error) { return aiError(c, error); }
+});
+
+aiRoutes.post("/realtime/client-secret", async (c) => {
+  const actor = await getActor(c.req.raw);
+  if (!actor) return unauthorized(c);
+  try { c.header("Cache-Control", "no-store"); return c.json(await createRealtimeClientSecret(actor.id)); }
+  catch (error) { return aiError(c, error); }
 });
 
 aiRoutes.post("/parse-activity", async (c) => {

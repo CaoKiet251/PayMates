@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
 import { integrationFetch } from "../integrations/transport.js";
+import { createHash } from "node:crypto";
 
 export class AiProviderError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 503) {
@@ -8,6 +9,20 @@ export class AiProviderError extends Error {
 }
 
 const API_URL = "https://api.openai.com/v1";
+
+export async function createRealtimeClientSecret(actorId: string) {
+  if (!env.OPENAI_REALTIME_ENABLED) throw new AiProviderError("AI_NOT_CONFIGURED", "AI voice đang tạm tắt.", 503);
+  const key = requireKey();
+  const safetyIdentifier = createHash("sha256").update(actorId).digest("hex").slice(0, 32);
+  const response = await integrationFetch(`${API_URL}/realtime/client_secrets`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "OpenAI-Safety-Identifier": safetyIdentifier },
+    body: JSON.stringify({ session: { type: "realtime", model: env.OPENAI_REALTIME_MODEL, audio: { output: { voice: env.OPENAI_REALTIME_VOICE } } } }),
+  });
+  const body = await response.json().catch(() => null) as any;
+  if (!response.ok || typeof body?.value !== "string") throw new AiProviderError("AI_PROVIDER_ERROR", body?.error?.message || "Không thể khởi tạo phiên voice AI.");
+  return { clientSecret: body.value, expiresAt: body.expires_at ?? null, model: env.OPENAI_REALTIME_MODEL };
+}
 // Leave room for base64 and request metadata in Lambda's synchronous payload.
 const LAMBDA_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 const audioExtensions = new Map([
