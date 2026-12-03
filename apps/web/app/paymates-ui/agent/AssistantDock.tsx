@@ -34,6 +34,7 @@ type Preview = { turnId: string; activityId: string; detail?: ApiActivityDetail;
 const vnd = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
 const outcomeLabels = { saved: 'Đã lưu', sent: 'Đã gửi', unknown: 'Chưa rõ kết quả', failed: 'Chưa hoàn tất' };
 const followUp = 'Bạn muốn mình giúp gì tiếp?';
+const maxTurnTextLength = 4000;
 
 function savedCreation(key: string): AssistantCreation | undefined {
   try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') ?? undefined; }
@@ -571,6 +572,11 @@ export function AssistantDock({ actorId, entryIntent, visibleActivityId, visible
     setPartial('');
     setInput('');
     setError('');
+    if (text.length > maxTurnTextLength) {
+      setBusy(false);
+      setError('Yêu cầu quá dài. Bạn chia thành nhiều câu ngắn rồi gửi lại nhé.');
+      return;
+    }
 
     if (receiptRef.current && isConfirmation(text)) {
       if (voiceDraft === receiptRef.current) confirmReceipt();
@@ -814,7 +820,7 @@ export function AssistantDock({ actorId, entryIntent, visibleActivityId, visible
               }}>Kiểm tra kết quả lưu</button>}
               <form className="mb-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); void submit(input); }}>
                 <input aria-label="Nhập yêu cầu" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2" value={input}
-                  maxLength={4000} onChange={(event) => { setInput(event.target.value); heardInput.current = true; }} />
+                  maxLength={maxTurnTextLength} onChange={(event) => { setInput(event.target.value); heardInput.current = true; }} />
                 <button type="submit" disabled={!input.trim()} className="rounded-lg bg-[#005344] px-4 text-white disabled:opacity-50">Gửi</button>
               </form>
               <div className="flex flex-wrap items-center gap-4 text-sm text-[#005344]">

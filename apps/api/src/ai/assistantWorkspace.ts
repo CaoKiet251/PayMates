@@ -16,7 +16,9 @@ const draftValues = {
   title: text.nullable(), amount: amounts.nullable(), payerId: uuid.nullable(), ...splitFields,
   items: z.array(newDraftLine).max(100).nullable(),
 };
-const draftLine = z.object({ id: uuid, name: text, amount: amounts, participantIds: ids, shares: fixedSharesSchema.optional() });
+// In-progress OCR drafts can contain discounts that are not valid saved item amounts.
+const draftAmount = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+const draftLine = z.object({ id: uuid, name: text, amount: draftAmount, participantIds: ids, shares: fixedSharesSchema.optional() });
 const receiptImageContext = z.object({
   title: z.string().max(160),
   merchantName: z.string().max(160).optional(), code: z.string().max(80).optional(),
@@ -26,7 +28,7 @@ const receiptImageContext = z.object({
 
 export const activeDraftSchema = z.object({
   draftId: uuid, revision: z.number().int().nonnegative(), activityId: uuid.nullable(),
-  title: z.string().max(160), amount: amounts.nullable(), payerId: uuid.nullable(),
+  title: z.string().max(160), amount: draftAmount.nullable(), payerId: uuid.nullable(),
   receiptImage: receiptImageContext.optional(),
   pendingReceiptImage: z.object({ afterUpload: z.string().max(1000).optional() }).optional(),
   participantIds: ids, shares: fixedSharesSchema.optional(), items: z.array(draftLine).max(100),

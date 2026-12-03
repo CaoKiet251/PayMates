@@ -469,6 +469,7 @@ test("an image request leads to a split using the recognized receipt in the same
     const request = JSON.parse(String(init.body));
     const { data } = JSON.parse(request.input[0].content);
     const sentence = request.input.at(-1).content;
+    if (sentence === "Tôi muốn tải hóa đơn lên.") assert.equal(request.input[1].content.length, 4000);
     if (sentence === "Tôi muốn tải hóa đơn lên." || sentence === "Mở ảnh hóa đơn cũ để tải xuống giúp tôi.") {
       if (!request.tool_choice) return Response.json({
         output: [{ type: "message", content: [{ type: "output_text", text: sentence.includes("lên")
@@ -486,6 +487,7 @@ test("an image request leads to a split using the recognized receipt in the same
     }
     assert.equal(data.activeDraft.receiptImage.merchantName, "Quán thử");
     assert.equal(data.activeDraft.items[0].id, itemId);
+    assert.equal(data.activeDraft.items.find(({ name }: { name: string }) => name === "Giảm giá")?.amount, -20000);
     return toolResponse("patch_receipt_draft", {
       title: null, amount: null, payerId: person.id, participantIds: null, shares: null, items: null,
       itemAllocations: [{ itemId, participantIds: [person.id], shares: null }],
@@ -494,7 +496,7 @@ test("an image request leads to a split using the recognized receipt in the same
   const ask = (turn: object) => call("/ai/assistant/turn", "POST", accessToken, {
     ...common, turnId: randomUUID(), ...turn,
   }).then((response) => json(response, 200));
-  const recovered = await ask({ text: "Tôi muốn tải hóa đơn lên." });
+  const recovered = await ask({ text: "Tôi muốn tải hóa đơn lên.", history: [{ role: "assistant", text: "Thông tin hóa đơn. ".repeat(250) }] });
   assert.equal(recovered.receiptImageRequest.activityId, trip.id);
   assert.match(recovered.reply, /chọn ảnh/);
   assert.equal(recovered.action, undefined);
@@ -517,7 +519,8 @@ test("an image request leads to a split using the recognized receipt in the same
     text: "Mình trả, chia món bia cho mình",
     activeDraft: { draftId, revision: 2, activityId: trip.id, title: "Bữa tối", amount: 120000, payerId: null, participantIds: [],
       receiptImage: { title: "Bữa tối", amount: 120000, merchantName: "Quán thử", warnings: [] },
-      items: [{ id: itemId, name: "Bia", amount: 120000, participantIds: [] }] },
+      items: [{ id: itemId, name: "Bia", amount: 140000, participantIds: [] },
+        { id: randomUUID(), name: "Giảm giá", amount: -20000, participantIds: [] }] },
   });
   assert.equal(prepared.draftPatch.draftId, draftId);
   assert.equal(prepared.draftPatch.baseRevision, 2);
@@ -551,4 +554,9 @@ test("an unqualified equal split fills in the draft group without asking again",
   assert.equal(provider.mock.callCount(), 0);
   const everyone = await ask("Chia khoản này ra cho cả nhóm bằng nhau nhé.", selected);
   assert.deepEqual(new Set(everyone.draftPatch.participantIds), new Set([person.id, lan.id, binh.id]));
+  const discounted = await ask("Chia đều hóa đơn ra đi.", {
+    ...draft, items: [...draft.items, { id: randomUUID(), name: "Giảm giá", amount: -10000, participantIds: [] }],
+  });
+  assert.match(discounted.reply, /Chuyển sang chia tổng hóa đơn/);
+  assert.equal(discounted.draftPatch, undefined);
 });

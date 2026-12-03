@@ -102,7 +102,11 @@ aiRoutes.post("/assistant/turn", async (c) => {
   if (!actor) return unauthorized(c);
   c.header("Cache-Control", "no-store");
   const input = assistantTurnInput.safeParse(await readBody(c.req.raw));
-  if (!input.success) return c.json({ code: "VALIDATION_ERROR", message: "Lượt hội thoại không hợp lệ." }, 422);
+  if (!input.success) {
+    const fields = [...new Set(input.error.issues.map(({ path }) => path.join(".") || "turn"))].slice(0, 8);
+    console.warn("assistant_turn_validation", { fields });
+    return c.json({ code: "VALIDATION_ERROR", message: "Lượt hội thoại không hợp lệ.", fields }, 422);
+  }
   try { return c.json(await runAssistantTurn(input.data, actor, c.req.raw.signal)); }
   catch (error) { return aiError(c, error); }
 });

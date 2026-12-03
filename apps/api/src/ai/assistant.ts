@@ -13,6 +13,7 @@ const reference = z.string().trim().min(1).max(160);
 const uuid = z.uuid();
 const date = z.iso.datetime({ offset: true });
 const dateRange = { from: date.nullable(), until: date.nullable() };
+const maxTurnTextLength = 4000;
 
 export const assistantTurnInput = z.object({
   sessionId: uuid,
@@ -22,12 +23,14 @@ export const assistantTurnInput = z.object({
   entryIntent: z.enum(["assistant", "create_activity", "add_invoice"]),
   visibleInvoiceId: uuid.optional(),
   activeDraft: activeDraftSchema.optional(),
-  text: z.string().trim().min(1).max(4000).optional(),
+  text: z.string().trim().min(1).max(maxTurnTextLength).optional(),
   visibleActivityId: uuid.optional(),
   referencedActivityId: uuid.optional(),
   createdActivityId: uuid.optional(),
   timeZone: z.string().max(80),
-  history: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(4000) })).max(12),
+  history: z.array(z.object({ role: z.enum(["user", "assistant"]),
+    text: z.string().transform((text) => text.slice(0, maxTurnTextLength).replace(/[\uD800-\uDBFF]$/, "")),
+  })).max(12),
 }).refine((input) => input.kind === "message" ? !!input.text : input.kind === "receipt_page" ? !!input.receiptSearch : input.kind !== "created" || !!input.createdActivityId);
 
 type Actor = { id: string; displayName: string };
@@ -87,6 +90,9 @@ function activityCard(activity: { id: string; title: string; startsAt: Date | nu
 }
 
 function splitDraftEvenly(draft: NonNullable<Turn["activeDraft"]>, members: { id: string; displayName: string }[], scope: "selected" | "all"): Result {
+  if (draft.items.some(({ amount }) => amount < 0)) {
+    return { cards: [], reply: "Bản nháp có dòng giảm giá. Bạn chỉnh bản nháp rồi chọn ‘Chuyển sang chia tổng hóa đơn’ để chia theo số tiền sau giảm giá, hoặc kiểm tra lại số tiền từng món nhé." };
+  }
   const selected = new Set(draft.items.flatMap((item) => item.participantIds));
   if (!selected.size) for (const id of draft.participantIds) selected.add(id);
   const people = scope === "all" || !selected.size ? members : members.filter(({ id }) => selected.has(id));
