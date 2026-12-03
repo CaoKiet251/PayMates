@@ -52,15 +52,15 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ userName, breadcrumb, 
         </div>
       </div>
     </header>
-    <main className="min-h-screen w-full bg-[#f8f9ff] pt-16 pb-[calc(11.5rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
+    <main className="min-h-screen w-full bg-[#f8f9ff] pt-16 pb-[calc(11.5rem+env(safe-area-inset-bottom))]">{children}</main>
     <button
       type="button"
       aria-haspopup="dialog"
       onClick={onOpenAgent}
-      className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-center gap-2 rounded-2xl text-sm font-semibold text-[#00463b] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00463b] md:hidden"
+      className="fixed right-[calc(1rem+env(safe-area-inset-right))] bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-center gap-2 rounded-2xl text-sm font-semibold text-[#00463b] transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00463b] md:right-auto md:left-1/2 md:-translate-x-1/2"
     >
-      <img src="/assets/agent/smile.jpg" alt="" className="size-24 rounded-full bg-[#00463b] object-cover shadow-lg ring-2 ring-[#8bdcca]" />
-      <span>Trợ lý Paymates</span>
+      <img src="/assets/agent/smile.jpg" alt="" className="size-24 rounded-full bg-[#00463b] object-cover shadow-lg ring-2 ring-[#8bdcca] md:size-28" />
+      <span>Trợ lý PayMates</span>
     </button>
   </div>;
 };
