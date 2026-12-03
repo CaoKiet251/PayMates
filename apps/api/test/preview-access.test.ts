@@ -32,10 +32,13 @@ test("public settlement uses item shares and stops requesting amounts already re
   const member = await json(await call("/people", "POST", owner.accessToken, { displayName: "Payer" }), 201);
   const activity = await json(await call("/activities", "POST", owner.accessToken, {
     title: "Settlement QR Test", personIds: [member.id],
-    receipts: [{ title: "Unequal invoice", amount: 100001, participantIds: [owner.person.id, member.id], items: [
-      { name: "Organizer's item", amount: 63000, participantIds: [owner.person.id] },
-      { name: "Member's item", amount: 37001, participantIds: [member.id] },
-    ] }],
+    receipts: [
+      { title: "Unequal invoice", amount: 100001, participantIds: [owner.person.id, member.id], items: [
+        { name: "Organizer's item", amount: 63000, participantIds: [owner.person.id] },
+        { name: "Member's item", amount: 37001, participantIds: [member.id] },
+      ] },
+      { title: "Member paid directly", amount: 101, payerId: member.id, participantIds: [member.id] },
+    ],
   }), 201);
   const path = `/activities/${activity.id}`;
   const bank = { bankName: "Techcombank", bankAccount: "00123456789", bankHolder: "SETTLEMENT OWNER" };
@@ -48,11 +51,17 @@ test("public settlement uses item shares and stops requesting amounts already re
   const payable = (response: { members: Array<{ id: string; amountDue: number }> }) => response.members.find((item) => item.id === member.id)?.amountDue;
   const initial = await summary();
   assert.equal(initial.paymentReady, true);
+  assert.equal(initial.totalCost, 100102);
+  assert.equal(initial.members.find(({ id }: { id: string }) => id === owner.person.id).advancePaid, 100001);
+  assert.equal(initial.members.find(({ id }: { id: string }) => id === member.id).advancePaid, 101);
   assert.equal(payable(initial), 37001);
 
   const partial = await json(await call(`${path}/settlements/send`, "POST", owner.accessToken, { debtorId: member.id, creditorId: owner.person.id, amount: 7000 }), 201);
+  assert.equal((await summary()).members.find(({ id }: { id: string }) => id === member.id).amountPaid, 0);
   await json(await call(`/settlements/${partial.id}/repayments`, "POST", owner.accessToken), 200);
-  assert.equal(payable(await summary()), 30001);
+  const afterPartial = await summary();
+  assert.equal(payable(afterPartial), 30001);
+  assert.equal(afterPartial.members.find(({ id }: { id: string }) => id === member.id).amountPaid, 7000);
   const confirm = (token: string) => call(`${path}/settlements/mark-paid`, "POST", token, { memberId: member.id });
   assert.equal((await confirm(outsider.accessToken)).status, 404);
   const responses = await Promise.all([confirm(owner.accessToken), confirm(owner.accessToken)]);

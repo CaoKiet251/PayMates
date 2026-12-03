@@ -1,678 +1,565 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Activity, SavedGroup, SavedIdentity } from '../types';
-import { formatVnd, getInitials } from '../data/seedData';
+import React, { useEffect, useRef, useState } from 'react';
+import { buildCreateActivityDraft } from '../agent/createActivityDraft';
 import { paymatesApi } from '../api';
+import { formatVnd, getInitials } from '../data/seedData';
+import type { Activity, SavedGroup, SavedIdentity } from '../types';
 
 interface AiCreateActivityModalProps {
-  isOpen: boolean;
   onClose: () => void;
   initialPrompt?: string;
-  initialGroupId?: string;
-  userName?: string;
+  userName: string;
   savedGroups: SavedGroup[];
   savedIdentities: SavedIdentity[];
-  onCreateActivity: (activity: Activity) => Promise<boolean> | boolean;
-  onCreateGroupClick?: () => void;
-  onOpenOcrWithImage?: (file: File) => void;
+  onCreateActivity: (activity: Activity, options: { groupId?: string; startsAt?: string }) => Promise<void>;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
-const PROMPT_CHIPS = [
-  'Cuối tuần đi cắm trại Ba Vì 2N1Đ với Minh Trí, Lê Bình, Đỗ Mai, Trần Hoàng. Trí ứng trước tiền lều 1.2tr, Bình ứng đồ nướng 850k.',
-  'Ăn lẩu Haidilao tối qua hết 2.400.000₫ chia 5 người, Minh Trí ứng trước toàn bộ.',
-  'Tiền cà phê sáng nay 185.000₫ Minh Trí trả, chia 3 người gồm Trí, Bình, Mai.',
-];
+type VoiceStatus = 'idle' | 'requesting' | 'recording' | 'transcribing';
 
-export const AiCreateActivityModal: React.FC<AiCreateActivityModalProps> = ({
-  isOpen,
-  onClose,
-  initialPrompt = '',
-  initialGroupId = '',
-  userName = 'Minh Trí',
-  savedGroups,
-  savedIdentities,
-  onCreateActivity,
-  onCreateGroupClick,
-  onOpenOcrWithImage,
-  onNotify,
-}) => {
-  const ownerName = userName.trim() || 'Minh Trí';
-  const [selectedGroupId, setSelectedGroupId] = useState(initialGroupId);
+const VOICE_STATUS_LABELS = {
+  idle: '',
+  requesting: 'Đang xin quyền dùng micro…',
+  recording: 'Đang ghi âm. Bấm nút micro lần nữa để dừng.',
+  transcribing: 'Đang chuyển ghi âm thành văn bản…',
+};
+const INPUT_CLASS = 'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-container';
+const SECONDARY_BUTTON = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60';
+const PRIMARY_BUTTON = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary-container px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-emerald-deep disabled:opacity-60';
+
+const ICON_PATHS = {
+  close: 'M6 18 18 6M6 6l12 12',
+  mic: 'M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 0 3-3v-7.5a3 3 0 0 0-6 0v7.5a3 3 0 0 0 3 3Z',
+  stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.5-11.5h5v5h-5z',
+  receipt: 'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2V3Zm4 6h6m-6 4h6m-6 4h3',
+  upload: 'M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4',
+  chevron: 'm6 9 6 6 6-6',
+  person: 'M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2',
+  loading: 'M12 3a9 9 0 1 1-9 9',
+  check: 'm9 12.75 2.25 2.25L15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+  sparkles: 'm9.813 15.904-.813 2.846-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09l2.847.814-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18 3v5m-2.5-2.5h5M19 15v6m-3-3h6',
+};
+
+function ModalIcon({ name, className = 'size-5' }: { name: keyof typeof ICON_PATHS; className?: string }) {
+  return <svg aria-hidden="true" className={className + ' shrink-0'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d={ICON_PATHS[name]} />
+  </svg>;
+}
+
+function localDateTime(value?: string | null) {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value + 'T00:00';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+    : '';
+}
+
+function attachmentKey(file: File) {
+  return [file.name, file.size, file.lastModified].join(':');
+}
+
+export function AiCreateActivityModal({
+  onClose, initialPrompt = '', userName, savedGroups, savedIdentities, onCreateActivity, onNotify,
+}: AiCreateActivityModalProps) {
+  const ownerName = userName.trim() || 'Bạn';
   const [prompt, setPrompt] = useState(initialPrompt);
-  const [memberSearch, setMemberSearch] = useState('');
-  const [selectedNames, setSelectedNames] = useState<string[]>([
-    'Minh Trí',
-    'Lê Bình',
-    'Đỗ Mai',
-    'Trần Hoàng',
-    'An Nguyễn',
-    'Lan Vũ',
-  ]);
+  const [groupId, setGroupId] = useState('');
+  const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [customNames, setCustomNames] = useState<string[]>([]);
-  const [newMemberInput, setNewMemberInput] = useState('');
-  const [isRecording, setIsRecording] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [reviewActivity, setReviewActivity] = useState<Activity | null>(null);
-  const [receiptFiles, setReceiptFiles] = useState<File[]>([]);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const receiptPreviews = useMemo(
-    () => receiptFiles.map((file) => ({ file, url: URL.createObjectURL(file) })),
-    [receiptFiles]
-  );
+  const [memberSearch, setMemberSearch] = useState('');
+  const [newMemberName, setNewMemberName] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [voice, setVoice] = useState<VoiceStatus>('idle');
+  const [pending, setPending] = useState<'analyzing' | 'saving' | null>(null);
+  const [review, setReview] = useState<Activity | null>(null);
+  const [startsAt, setStartsAt] = useState('');
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const reviewRef = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const audioRef = useRef<{ stream: MediaStream; recorder?: MediaRecorder } | null>(null);
+  const mounted = useRef(false);
 
   useEffect(() => {
-    return () => receiptPreviews.forEach(({ url }) => URL.revokeObjectURL(url));
-  }, [receiptPreviews]);
+    const dialog = dialogRef.current;
+    const previousOverflow = document.body.style.overflow;
+    mounted.current = true;
+    document.body.style.overflow = 'hidden';
+    dialog?.showModal();
+    return () => {
+      mounted.current = false;
+      dialog?.close();
+      document.body.style.overflow = previousOverflow;
+      const audio = audioRef.current;
+      if (audio?.recorder) {
+        audio.recorder.onstop = null;
+        audio.recorder.onerror = null;
+      }
+      audio?.stream.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
 
+  const hasReview = Boolean(review);
   useEffect(() => {
-    if (isOpen && initialPrompt) {
-      setPrompt(initialPrompt);
-    }
-  }, [isOpen, initialPrompt]);
-
+    if (hasReview) reviewRef.current?.focus();
+  }, [hasReview]);
   useEffect(() => {
-    if (!isOpen) return;
-    const grp = savedGroups.find((g) => g.id === selectedGroupId);
-    if (grp) {
-      setSelectedNames(Array.from(new Set([ownerName, ...grp.memberNames])));
-    } else if (!selectedGroupId) {
-      setSelectedNames([ownerName]);
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
+  const memberPool = [...new Set([...selectedNames, ...customNames, ...savedIdentities.map((person) => person.name)])]
+    .filter((name) => name.toLowerCase() !== ownerName.toLowerCase());
+  const query = memberSearch.trim().toLowerCase();
+  const visibleNames = memberPool.filter((name) => name.toLowerCase().includes(query) ||
+    savedIdentities.some((person) => person.name === name && person.phone.includes(query)));
+  const canAnalyze = Boolean(prompt.trim() || files.length);
+  const busy = pending !== null || voice !== 'idle';
+
+  function clearReview() {
+    setReview(null);
+    setError('');
+  }
+
+  function requestClose() {
+    if (pending) return;
+    if (canAnalyze || review || selectedNames.length || groupId || newMemberName.trim() || voice !== 'idle') {
+      setConfirmDiscard(true);
+    } else {
+      onClose();
     }
-  }, [selectedGroupId, isOpen, savedGroups, ownerName]);
+  }
 
-  useEffect(() => {
-    if (!isOpen) {
-      setReviewActivity(null);
-      setReceiptFiles([]);
+  function addMember() {
+    const name = newMemberName.trim();
+    if (!name || name.toLowerCase() === ownerName.toLowerCase()) return;
+    const known = memberPool.find((memberName) => memberName.toLowerCase() === name.toLowerCase());
+    if (!known) setCustomNames((current) => [...current, name]);
+    const selected = known || name;
+    if (!selectedNames.includes(selected)) {
+      setSelectedNames((current) => [...current, selected]);
+      clearReview();
     }
-  }, [isOpen]);
+    setMemberSearch('');
+    setNewMemberName('');
+  }
 
-  if (!isOpen) return null;
-
-  const allPoolNames = Array.from(
-    new Set([
-      ...selectedNames,
-      ...customNames,
-      ...savedIdentities.slice(0, 10).map((id) => id.name),
-    ])
-  );
-
-  const filteredPool = allPoolNames.filter((name) => {
-    if (!memberSearch.trim()) return true;
-    const q = memberSearch.toLowerCase();
-    const identity = savedIdentities.find((i) => i.name === name);
-    return (
-      name.toLowerCase().includes(q) ||
-      (identity?.phone && identity.phone.toLowerCase().includes(q))
-    );
-  });
-
-  const toggleMember = (name: string) => {
-    if (name === ownerName) return;
-    setSelectedNames((prev) =>
-      prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]
-    );
-  };
-
-  const handleAddInlineMember = () => {
-    const trimmed = newMemberInput.trim();
-    if (!trimmed) return;
-    if (!customNames.includes(trimmed)) {
-      setCustomNames((prev) => [trimmed, ...prev]);
-    }
-    if (!selectedNames.includes(trimmed)) {
-      setSelectedNames((prev) => [trimmed, ...prev]);
-    }
-    setNewMemberInput('');
-    onNotify(`Đã thêm thành viên ${trimmed}`, 'person_add', 'success');
-  };
-
-  const handleServerVoiceToggle = async () => {
-    if (isRecording && mediaRecorderRef.current) {
-      mediaRecorderRef.current.stop();
+  async function toggleVoice() {
+    if (voice === 'recording') {
+      audioRef.current?.recorder?.stop();
+      setVoice('transcribing');
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      onNotify('Trình duyệt không hỗ trợ ghi âm. Bạn có thể nhập mô tả bằng tay.', 'warning', 'error');
+      setError('Trình duyệt không hỗ trợ ghi âm. Bạn có thể nhập mô tả bằng bàn phím.');
       return;
     }
+
+    setError('');
+    setVoice('requesting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mounted.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      audioRef.current = { stream };
       const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mediaStreamRef.current = stream;
-      mediaRecorderRef.current = recorder;
-      recorder.ondataavailable = (event) => { if (event.data.size > 0) audioChunksRef.current.push(event.data); };
+      audioRef.current.recorder = recorder;
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
       recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
-        setIsRecording(false);
+        audioRef.current = null;
+        setVoice('transcribing');
         try {
-          const result = await paymatesApi.transcribe(audioChunksRef.current, recorder.mimeType);
-          if (result.transcript) setPrompt((prev) => (prev ? `${prev} ${result.transcript}` : result.transcript));
-          onNotify('Đã chuyển voice thành văn bản.', 'check', 'success');
-        } catch (error) {
-          onNotify(error instanceof Error ? error.message : 'Không thể nhận diện voice.', 'error', 'error');
+          const result = await paymatesApi.transcribe(chunks, recorder.mimeType);
+          if (!mounted.current) return;
+          const transcript = result.transcript?.trim();
+          if (!transcript) {
+            setError('Không nghe rõ lời nói. Hãy thử ghi âm lại hoặc nhập mô tả.');
+            return;
+          }
+          setPrompt((current) => [current.trim(), transcript].filter(Boolean).join(' '));
+          clearReview();
+        } catch (failure) {
+          if (mounted.current) setError(failure instanceof Error ? failure.message : 'Không thể chuyển ghi âm thành văn bản.');
+        } finally {
+          if (mounted.current) setVoice('idle');
         }
+      };
+      recorder.onerror = () => {
+        recorder.onstop = null;
+        stream.getTracks().forEach((track) => track.stop());
+        audioRef.current = null;
+        setVoice('idle');
+        setError('Ghi âm bị gián đoạn. Hãy thử lại.');
       };
       recorder.start();
-      setIsRecording(true);
-      onNotify('Đang ghi âm. Bấm lại để kết thúc.', 'mic');
+      setVoice('recording');
     } catch {
-      onNotify('Không thể truy cập microphone.', 'error', 'error');
+      audioRef.current?.stream.getTracks().forEach((track) => track.stop());
+      audioRef.current = null;
+      if (!mounted.current) return;
+      setVoice('idle');
+      setError('Không thể truy cập micro. Hãy kiểm tra quyền dùng micro của trình duyệt.');
     }
-  };
+  }
 
-  const handleSubmit = async () => {
-    const finalPrompt = prompt.trim();
-    const activityMemberNames = Array.from(new Set([ownerName, ...selectedNames]));
-    if (!finalPrompt && receiptFiles.length === 0) {
-      onNotify('Vui lòng nhập mô tả, ghi âm hoặc chọn ít nhất một hóa đơn.', 'info', 'error');
-      return;
-    }
-    setIsSubmitting(true);
+  async function analyze() {
+    if (busy || !canAnalyze) return;
+    const selectedMemberNames = [ownerName, ...selectedNames];
+    setError('');
+    setPending('analyzing');
     try {
-      const [data, uploadedReceipts] = await Promise.all([
-        paymatesApi.parseActivity({ prompt: finalPrompt || 'Tạo hoạt động từ các hóa đơn đã tải lên.', groupId: selectedGroupId || undefined, selectedMemberNames: activityMemberNames }),
-        Promise.all(receiptFiles.map(async (file) => {
-          const draft = await paymatesApi.ocrReceipt(file);
-          return {
-            title: draft.title,
-            merchantName: draft.merchantName,
-            amount: draft.amount,
-            payerName: '',
-            participantNames: activityMemberNames,
-            items: draft.items.map((item) => ({ name: item.name, amount: item.amount, participantNames: activityMemberNames })),
-          };
-        })),
+      const [draft, uploads] = await Promise.all([
+        paymatesApi.parseActivity({
+          prompt: prompt.trim() || 'Tạo hoạt động từ các hóa đơn đã tải lên.',
+          groupId: groupId || undefined,
+          selectedMemberNames,
+        }),
+        Promise.all(files.map((file) => paymatesApi.ocrReceipt(file))),
       ]);
-      if (!data) {
-        // @ts-expect-error Defensive branch for malformed runtime responses.
-        throw new Error(data.error || 'Không thể phân tích hoạt động với AI.');
-      }
-
-      const parsedMemberNames = (Array.isArray(data.members) && data.members.length > 0
-        ? data.members.map((member) => member?.name || '')
-        : activityMemberNames
-      )
-        .map((name) => name.trim())
-        .filter(Boolean);
-      const memberList = Array.from(new Set([ownerName, ...parsedMemberNames]));
-
-      if (memberList.length === 0) {
-        throw new Error('Vui lòng chọn ít nhất một thành viên hoặc nêu tên trong phần mô tả.');
-      }
-      const receiptSources = [
-        ...(Array.isArray(data.receipts) ? data.receipts : []),
-        ...uploadedReceipts,
-      ];
-      const invoicesRaw: Array<{
-        title: string;
-        amount: number;
-        payerName: string;
-        participantNames: string[];
-        items: Array<{ name: string; amount: number; participantNames: string[] }>;
-        note?: string;
-       }> = receiptSources
-           .filter((receipt) => typeof receipt?.title === 'string' && receipt.title.trim() && Number(receipt.amount) > 0)
-           .map((receipt) => ({
-             ...receipt,
-             payerName: receipt.payerName || '',
-             participantNames: receipt.participantNames || [],
-             items: Array.isArray(receipt.items) ? receipt.items.filter((item) => item?.name && Number(item.amount) > 0) : [],
-           }));
-
-      const memberObjs = memberList.map((name, idx) => ({
-        id: `m-${idx}-${name.toLowerCase().replace(/\s+/g, '-')}`,
-        name,
-        initials: getInitials(name),
-        phone: savedIdentities.find((i) => i.name === name)?.phone || '0900 000 000',
-        role: (idx === 0 ? 'organizer' : 'member') as 'organizer' | 'member',
-        advancePaid: 0,
-        shouldPay: 0,
-        netBalance: 0,
-        paidStatus: (idx === 0 ? 'organizer' : 'unpaid') as 'organizer' | 'unpaid',
-      }));
-
-      const invoices = invoicesRaw.map((inv, idx) => {
-        const normalizedPayerName = (inv.payerName || '').trim().toLowerCase();
-        const payer =
-          memberObjs.find((m) => {
-            const normalizedName = m.name.trim().toLowerCase();
-            return normalizedPayerName === normalizedName ||
-              normalizedPayerName.includes(normalizedName) ||
-              normalizedName.includes(normalizedPayerName);
-          }) ||
-          memberObjs[0];
-        if (!payer) {
-          throw new Error(`Chưa xác định được người ứng tiền cho ${inv.title || 'hóa đơn'}.`);
-        }
-        const parts = memberObjs.filter((m) =>
-          !inv.participantNames || inv.participantNames.length === 0
-            ? true
-            : inv.participantNames.some((pn) => m.name.toLowerCase().includes(pn.toLowerCase()))
-        );
-        const activeParts = parts.length > 0 ? parts : memberObjs;
-        const amt = Math.max(1000, Math.round(Number(inv.amount) || 500000));
-        const invoiceItems = inv.items.map((item, itemIndex) => {
-          const itemParts = memberObjs.filter((member) =>
-            !item.participantNames || item.participantNames.length === 0
-              ? activeParts.includes(member)
-              : item.participantNames.some((name) => member.name.toLowerCase().includes(name.toLowerCase()))
-          );
-          const itemParticipants = itemParts.length > 0 ? itemParts : activeParts;
-          return {
-            id: `ai-item-${Date.now()}-${idx}-${itemIndex}`,
-            name: item.name.trim(),
-            amount: Math.max(0, Math.round(Number(item.amount) || 0)),
-            participantIds: itemParticipants.map((member) => member.id),
-            icon: 'restaurant',
-          };
-        });
-        const perPerson = Math.round(amt / Math.max(1, activeParts.length));
-
-        payer.advancePaid += amt;
-        if (invoiceItems.length > 0) {
-          invoiceItems.forEach((item) => item.participantIds.forEach((participantId) => {
-            const participant = memberObjs.find((member) => member.id === participantId);
-            if (participant) participant.shouldPay += item.amount / Math.max(1, item.participantIds.length);
-          }));
-        } else {
-          activeParts.forEach((p) => { p.shouldPay += perPerson; });
-        }
-
-        return {
-          id: `ai-inv-${Date.now()}-${idx}`,
-          code: `HĐ #${idx + 1}`,
-          title: `HĐ #${idx + 1}: ${inv.title}`,
-          merchantName: inv.title.toUpperCase(),
-          timestamp: new Date().toLocaleString('vi-VN'),
-          amount: amt,
-          payerId: payer.id,
-          payerName: payer.name,
-          participantIds: activeParts.map((p) => p.id),
-          perPersonNote: `${perPerson.toLocaleString('vi-VN')} ₫ / người`,
-          status: (data.status === 'clarification' && idx === 0 ? 'clarification' : 'approved') as
-            | 'approved'
-            | 'clarification',
-          icon: 'receipt_long',
-          items: invoiceItems,
-        };
-      });
-
-      let totalCost = 0;
-      let needToRecover = 0;
-      invoices.forEach((i) => {
-        totalCost += i.amount;
-      });
-      memberObjs.forEach((m) => {
-        m.netBalance = m.advancePaid - m.shouldPay;
-        if (m.netBalance < 0) needToRecover += Math.abs(m.netBalance);
-      });
-
-      const grpName =
-        data.groupName ||
-        savedGroups.find((g) => g.id === selectedGroupId)?.name ||
-        `Nhóm ${memberObjs.length} thành viên`;
-
-      const status =
-        data.status === 'clarification' || data.status === 'settlement' || data.status === 'active'
-          ? data.status
-          : 'active';
-
-      const newActivity: Activity = {
-        id: `act-${Date.now()}`,
-        title: data.title || 'Hoạt động nhóm mới',
-        groupName: `${grpName} (${memberObjs.length} thành viên)`,
-        dateRange: data.dateRange || 'Hôm nay',
-        organizerName: memberObjs[0]?.name || 'Minh Trí',
-        organizerPhone: '0903 123 456',
-        bankName: '',
-        bankAccount: '',
-        bankHolder: '',
-        shareSlug: `/p/act-${Math.floor(1000 + Math.random() * 9000)}`,
-        status,
-        icon: data.icon || 'auto_awesome',
-        totalCost,
-        advancePaid: memberObjs[0]?.advancePaid || totalCost,
-        needToRecover,
-        collectedAmount: 0,
-        settledCount: 1,
-        totalMembers: memberObjs.length,
-        progressPercent: Math.round((1 / Math.max(1, memberObjs.length)) * 100),
-        aiNoticeTitle: data.summaryTitle || 'AI đã khởi tạo & phân bổ tự động',
-        aiNoticeDesc:
-          data.summaryDescription,
-        
-        members: memberObjs,
-        invoices,
-      };
-
-      setReviewActivity(newActivity);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Lỗi kết nối máy chủ AI.';
-      onNotify(msg, 'error', 'error');
+      setStartsAt(localDateTime(draft.startsAt));
+      setWarnings([...new Set([...(draft.warnings ?? []), ...uploads.flatMap((upload) => upload.warnings ?? [])])]);
+      setReview(buildCreateActivityDraft(draft, uploads, ownerName, selectedNames, savedIdentities,
+        savedGroups.find((group) => group.id === groupId)?.name));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không thể phân tích hoạt động.');
     } finally {
-      setIsSubmitting(false);
+      setPending(null);
     }
-  };
+  }
 
-  const handleConfirmReview = async () => {
-    if (!reviewActivity) return;
-    setIsSubmitting(true);
+  async function save() {
+    if (busy || !review?.title.trim()) return;
+    const title = review.title.trim();
+    setError('');
+    setPending('saving');
     try {
-      const saved = await onCreateActivity(reviewActivity);
-      if (saved === false) return;
-      onNotify(`Đã tạo hoạt động "${reviewActivity.title}" bằng AI!`, 'check_circle', 'success');
-      setReviewActivity(null);
-      setPrompt('');
+      await onCreateActivity({ ...review, title }, {
+        groupId: groupId || undefined,
+        startsAt: startsAt ? new Date(startsAt).toISOString() : undefined,
+      });
+      onNotify('Đã tạo hoạt động “' + title + '”.', 'check_circle', 'success');
       onClose();
-    } catch (error) {
-      onNotify(error instanceof Error ? error.message : 'Không thể lưu hoạt động.', 'error', 'error');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không thể lưu hoạt động.');
     } finally {
-      setIsSubmitting(false);
+      setPending(null);
     }
-  };
+  }
 
   return (
-    <div
-      id="create-activity-modal"
-      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 bg-[#213145]/60 backdrop-blur-sm overflow-y-auto"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-3xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col my-auto border border-[#e5eeff] relative"
-        onClick={(e) => e.stopPropagation()}
+    <>
+      <dialog
+        ref={dialogRef}
+        id="create-activity-modal"
+        aria-labelledby="create-activity-title"
+        className="m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%_-_1rem)] max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl sm:max-h-[calc(100dvh-3rem)] sm:w-[calc(100%_-_3rem)] sm:rounded-3xl backdrop:bg-slate-900/55 backdrop:backdrop-blur-sm"
+        onCancel={(event) => {
+          event.preventDefault();
+          requestClose();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) requestClose();
+        }}
       >
-        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-[#F0FDF9] via-white to-[#eff4ff] flex items-center justify-between border-b border-[#e5eeff]">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#00463b] text-white flex items-center justify-center shadow-sm shrink-0">
-              <span className="material-symbols-outlined text-[24px]">auto_awesome</span>
+        <div className="flex max-h-[inherit] flex-col">
+          <header className="flex shrink-0 items-start gap-3 border-b border-slate-200 bg-surface px-4 py-4 sm:gap-3.5 sm:px-6">
+            <div className="size-11 shrink-0 overflow-hidden rounded-xl border border-primary-container/20 bg-emerald-surface shadow-sm">
+              <img src="/assets/agent/smile.jpg" alt="PayMates" className="size-full object-cover" />
             </div>
-            <div className="flex flex-col">
-              <h3 className="font-headline text-[18px] sm:text-[20px] text-[#0F172A] font-bold leading-tight">
-                Tạo Hoạt Động Mới Với Trợ Lý AI
-              </h3>
-              <p className="text-[12px] text-[#545f73] mt-0.5 line-clamp-1">
-                Nhập mô tả tự nhiên hoặc dùng giọng nói, AI tự động phân tích tên, khoản chi và thành viên.
-              </p>
+            <div className="min-w-0 flex-1 pt-0.5">
+              <h2 id="create-activity-title" className="text-lg leading-tight font-bold sm:text-xl">Tạo hoạt động mới với AI</h2>
+              <p className="mt-1 text-xs text-slate-600 sm:text-sm">Mô tả hoạt động hoặc tải hóa đơn để AI chuẩn bị bản nháp.</p>
             </div>
-          </div>
-          <button
-            aria-label="Đóng modal"
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-lg hover:bg-[#e5eeff] flex items-center justify-center text-[#545f73] hover:text-[#0F172A] transition-colors cursor-pointer shrink-0"
-          >
-            <span className="material-symbols-outlined text-[22px]">close</span>
-          </button>
-        </div>
+            <button type="button" aria-label="Đóng hộp thoại" onClick={requestClose} disabled={!!pending} className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-50">
+              <ModalIcon name="close" />
+            </button>
+          </header>
 
-        <div className="p-4 sm:p-6 flex flex-col gap-4 max-h-[75vh] overflow-y-auto custom-scrollbar">
-          {reviewActivity ? (
-            <div className="flex flex-col gap-4">
-              <div className="rounded-xl border border-[#00463b]/20 bg-[#F0FDF9] p-4">
-                <div className="flex items-start gap-3">
-                  <span className="material-symbols-outlined text-[#00463b] text-[24px]">fact_check</span>
-                  <div>
-                    <h4 className="font-semibold text-[#0F172A]">Kiểm tra bản nháp trước khi lưu</h4>
-                    <p className="mt-1 text-xs text-[#545f73]">AI chỉ đề xuất nội dung. Hoạt động chưa được lưu vào hệ thống.</p>
-                  </div>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-xl bg-[#eff4ff] p-3"><div className="text-[11px] text-[#545f73]">Tên hoạt động</div><div className="mt-1 font-semibold text-sm truncate">{reviewActivity.title}</div></div>
-                <div className="rounded-xl bg-[#eff4ff] p-3"><div className="text-[11px] text-[#545f73]">Thành viên</div><div className="mt-1 font-semibold text-sm">{reviewActivity.members.length}</div></div>
-                <div className="rounded-xl bg-[#eff4ff] p-3"><div className="text-[11px] text-[#545f73]">Hóa đơn</div><div className="mt-1 font-semibold text-sm">{reviewActivity.invoices.length}</div></div>
-                <div className="rounded-xl bg-[#eff4ff] p-3"><div className="text-[11px] text-[#545f73]">Tổng tiền</div><div className="mt-1 font-semibold text-sm">{formatVnd(reviewActivity.totalCost)}</div></div>
-              </div>
-              <section className="rounded-xl border border-[#E2E8F0] p-4">
-                <h4 className="font-semibold text-sm text-[#0F172A]">Thành viên tham gia</h4>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {reviewActivity.members.map((member) => <span key={member.id} className="rounded-full bg-[#F0FDF9] px-3 py-1.5 text-xs font-semibold text-[#00463b]">{member.name}</span>)}
-                </div>
-              </section>
-              {reviewActivity.invoices.length > 0 && (
-              <section className="rounded-xl border border-[#E2E8F0] p-4">
-                <h4 className="font-semibold text-sm text-[#0F172A]">Nội dung hóa đơn</h4>
-                <div className="mt-3 divide-y divide-[#E2E8F0]">
-                  {reviewActivity.invoices.map((invoice) => (
-                    <div key={invoice.id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0">
-                      <div className="min-w-0"><div className="font-semibold text-sm truncate">{invoice.title}</div><div className="mt-1 text-xs text-[#545f73]">Người ứng: {invoice.payerName} · Chia {invoice.participantIds.length} người</div></div>
-                      {invoice.items.length > 0 && (
-                  <ul className="flex w-full flex-col gap-1 text-[11px] leading-relaxed text-[#64748B]">
-                    {invoice.items.map((item, itemIndex) => (
-                      <li key={`${invoice.id}-item-${itemIndex}`} className="flex items-center justify-between gap-3 rounded-md bg-[#F8FAFC] px-2 py-1">
-                        <span className="min-w-0 truncate">{item.name}</span>
-                        <span className="shrink-0 font-mono-num font-semibold text-[#475569]">{formatVnd(item.amount)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                      )}
-                      <span className="self-end text-right font-mono-num text-sm font-bold text-[#00463b]">{formatVnd(invoice.amount)}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-              )}
-              {reviewActivity.invoices.length > 0 && (reviewActivity.aiNoticeDesc || reviewActivity.status === 'clarification') && <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{reviewActivity.aiNoticeDesc || 'Một số nội dung cần được làm rõ trước khi quyết toán.'}</div>}
-            </div>
-          ) : (
-          <>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left 7 cols: Natural language + Quick chips + Receipt attach */}
-            <div className="lg:col-span-7 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="ai-activity-prompt"
-                  className="font-semibold text-[13px] text-[#0F172A]"
-                >
-                  Mô tả hoạt động bằng lời nói hoặc văn bản
-                </label>
+          <div className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-surface/60 p-3 sm:space-y-5 sm:p-6">
+            {error && <p ref={errorRef} tabIndex={-1} role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-800">{error}</p>}
+
+            <section aria-label="Dữ liệu hoạt động" className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <label htmlFor="ai-activity-prompt" className="flex items-center gap-2 text-sm font-bold">
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary-container" />
+                Mô tả hoạt động cho AI
+              </label>
+              <div className="relative">
+                <textarea
+                  id="ai-activity-prompt"
+                  autoFocus
+                  rows={3}
+                  value={prompt}
+                  disabled={!!pending}
+                  onChange={(event) => {
+                    setPrompt(event.target.value);
+                    clearReview();
+                  }}
+                  placeholder="Ví dụ: Tối thứ Bảy đi ăn lẩu với An, Bình, Lan và Minh. Kiệt ứng 1.250.000 ₫ tiền lẩu, riêng Bình trả thêm 45.000 ₫ tiền trà đào."
+                  className={'block resize-y bg-surface/60 py-3 pb-14 text-base leading-relaxed sm:text-sm ' + INPUT_CLASS}
+                />
                 <button
                   type="button"
-                  onClick={() => void handleServerVoiceToggle()}
-                  className={`hidden ${
-                    isRecording
-                      ? 'bg-[#FFF1F2] text-[#E11D48]'
-                      : 'bg-[#F0FDF9] text-[#00463b] hover:bg-[#a9f0df]/40'
-                  }`}
+                  aria-label={voice === 'recording' ? 'Dừng ghi âm' : 'Ghi âm mô tả'}
+                  aria-pressed={voice === 'recording'}
+                  disabled={!!pending || voice === 'requesting' || voice === 'transcribing'}
+                  onClick={() => void toggleVoice()}
+                  className={'absolute right-3 bottom-3 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 ' +
+                    (voice === 'recording' ? 'bg-rose-700 hover:bg-rose-800' : 'bg-primary-container hover:bg-emerald-deep')}
                 >
-                  <span className="material-symbols-outlined text-[16px]">mic</span>
-                  <span>{isRecording ? 'Đang nghe...' : 'Nói lệnh'}</span>
+                  <ModalIcon name={voice === 'recording' ? 'stop' : 'mic'} />
+                  {voice === 'recording' ? 'Dừng' : 'Nói'}
                 </button>
               </div>
-
-              <div className="relative">
-              <textarea
-                id="ai-activity-prompt"
-                rows={4}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ví dụ: Cuối tuần này đi cắm trại Ba Vì 2 ngày 1 đêm với An, Bình, Lan, Mai. Thu quỹ ban đầu mỗi người 500k, Trí ứng trước tiền lều 1.2tr..."
-                className="w-full h-full p-3.5 pr-14 pb-12 bg-[#eff4ff] rounded-xl text-[#0F172A] text-[14px] focus:bg-white focus:ring-2 focus:ring-[#00463b]/20 border border-transparent focus:border-[#00463b]/30 transition-all placeholder:text-[#545f73]/70 leading-relaxed resize-none"
-              />
-              <button
-                type="button"
-                aria-label={isRecording ? 'Dừng ghi âm' : 'Ghi âm mô tả'}
-                onClick={() => void handleServerVoiceToggle()}
-                className={`absolute bottom-3 right-3 inline-flex size-9 items-center justify-center rounded-full transition-all cursor-pointer ${
-                  isRecording
-                    ? 'bg-[#E11D48] text-white shadow-lg shadow-[#E11D48]/30'
-                    : 'bg-[#00463b] text-white hover:bg-[#006b5b] shadow-sm'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[20px]">
-                  {isRecording ? 'graphic_eq' : 'mic'}
-                </span>
-                {isRecording && <span className="absolute inset-0 rounded-full border-2 border-[#E11D48]/40 animate-ping" />}
-              </button>
+              <div role="status" className={voice === 'idle' ? 'sr-only' : 'flex items-center gap-2 text-xs font-medium text-slate-700'}>
+                {voice === 'recording' && <span aria-hidden="true" className="size-2 rounded-full bg-rose-600 motion-safe:animate-pulse" />}
+                {VOICE_STATUS_LABELS[voice]}
               </div>
 
-              {/* Quick Receipt Upload */}
-              <label className="p-3 rounded-xl border border-dashed border-[#bec9c5] hover:border-[#00463b] bg-white hover:bg-[#F0FDF9]/40 transition-all cursor-pointer flex items-center justify-between gap-2">
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    if (files.length > 0) setReceiptFiles(files);
-                    e.currentTarget.value = '';
-                  }}
-                />
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg bg-[#F0FDF9] text-[#00463b] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[22px]">receipt_long</span>
-                  </div>
-                  <div className="flex flex-col text-left">
-                    <span className="font-semibold text-[13px] text-[#0F172A]">
-                      Hóa đơn
-                    </span>
-                    <span className="text-[12px] text-[#545f73]">
-                      AI trích xuất dữ liệu từ ảnh hóa đơn
-                    </span>
-                  </div>
-                </div>
-                <span className="px-2.5 py-1 rounded-md bg-[#e5eeff] text-[#0F172A] font-mono-num text-[11px] font-semibold whitespace-nowrap">
-                  {receiptFiles.length > 0 ? `${receiptFiles.length} ảnh đã chọn` : 'Chọn ảnh'}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
+                  <ModalIcon name="receipt" className="size-4 text-primary-container" />
+                  {files.length ? files.length + ' ảnh hóa đơn đã chọn' : 'Đính kèm hóa đơn để AI đọc chi phí'}
                 </span>
-              </label>
-              {receiptFiles.length > 0 && (
-                <div className="flex flex-col gap-2 rounded-lg bg-[#F0FDF9] p-2">
-                  {receiptPreviews.map(({ file, url }) => (
-                    <div key={`${file.name}-${file.lastModified}`} className="flex min-w-0 items-center gap-2 rounded-md bg-white px-2 py-1.5">
-                      <img src={url} alt="" className="size-10 shrink-0 rounded-md border border-[#d7e7e2] object-cover" />
-                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#00463b]" title={file.name}>
-                        {file.name}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Xóa ${file.name}`}
-                        className="shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold text-[#64748B] hover:bg-[#FFF1F2] hover:text-[#E11D48]"
-                        onClick={() => setReceiptFiles((files) => files.filter((item) => item !== file))}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                  <button type="button" className="hidden" onClick={() => setReceiptFiles([])}>
-                    Xoá
-                  </button>
-                </div>
+                <label className={'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-primary-container/35 px-3 text-xs font-bold text-primary-container hover:bg-emerald-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary-container ' + (pending ? 'cursor-default opacity-60' : '')}>
+                  <input
+                    aria-label="Tải ảnh hóa đơn"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={!!pending}
+                    className="sr-only"
+                    onChange={(event) => {
+                      const nextFiles = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = '';
+                      if (!nextFiles.length) return;
+                      setFiles((current) => [...new Map([...current, ...nextFiles].map((file) => [attachmentKey(file), file])).values()]);
+                      clearReview();
+                    }}
+                  />
+                  <ModalIcon name="upload" className="size-4" />
+                  Tải ảnh hóa đơn
+                </label>
+              </div>
+              {files.length > 0 && (
+                <ul className="space-y-2">
+                  {files.map((file) => <ReceiptAttachment key={attachmentKey(file)} file={file} disabled={!!pending} onRemove={() => {
+                    setFiles((current) => current.filter((item) => item !== file));
+                    clearReview();
+                  }} />)}
+                </ul>
               )}
-            </div>
 
-            {/* Right 5 cols: Member checklist */}
-            <div className="lg:col-span-5 flex flex-col gap-2.5 bg-[#eff4ff]/70 p-3.5 rounded-xl border border-[#e5eeff]">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-[13px] text-[#0F172A]">Thành viên tham gia</span>
-                  <span
-                    id="selected-members-count"
-                    className="px-2 py-0.5 rounded-full bg-[#00463b] text-white font-mono-num text-[11px] font-bold"
-                  >
-                    {selectedNames.length}
-                  </span>
-                </div>                
-              </div>             
+              <details className="group border-t border-slate-100 pt-2.5">
+                <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-1 text-sm font-semibold text-slate-700 hover:text-primary-container [&::-webkit-details-marker]:hidden">
+                  <span>Nhóm và thành viên <span className="ml-1 text-xs font-medium text-slate-500">({selectedNames.length + 1} đã chọn)</span></span>
+                  <ModalIcon name="chevron" className="size-4 group-open:rotate-180" />
+                </summary>
+                <fieldset disabled={!!pending} className="space-y-3 py-2">
+                  {savedGroups.length > 0 && <label className="grid gap-1 text-xs font-semibold text-slate-700">
+                    Nhóm đã lưu
+                    <select value={groupId} className={INPUT_CLASS} onChange={(event) => {
+                      const id = event.target.value;
+                      setGroupId(id);
+                      const names = savedGroups.find((group) => group.id === id)?.memberNames ?? [];
+                      setSelectedNames([...new Set(names.filter((name) => name.toLowerCase() !== ownerName.toLowerCase()))]);
+                      clearReview();
+                    }}>
+                      <option value="">Chọn thành viên riêng</option>
+                      {savedGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+                    </select>
+                  </label>}
+                  <input type="search" aria-label="Tìm thành viên" placeholder="Tìm theo tên hoặc số điện thoại" value={memberSearch}
+                    onChange={(event) => setMemberSearch(event.target.value)} className={INPUT_CLASS} />
+                  <div className="custom-scrollbar max-h-36 overflow-y-auto rounded-xl border border-slate-200">
+                    <div className="flex items-center gap-2 px-3 py-2 text-sm font-semibold text-primary-container">
+                      <ModalIcon name="person" className="size-4" />
+                      {ownerName} <span className="text-xs font-medium text-slate-500">(Bạn)</span>
+                    </div>
+                    {visibleNames.map((name) => (
+                      <label key={name} className="flex cursor-pointer items-center gap-2 border-t border-slate-100 px-3 py-2 text-sm hover:bg-slate-50">
+                        <input type="checkbox" className="size-4 accent-primary-container" checked={selectedNames.includes(name)}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setSelectedNames((current) => checked ? [...current, name] : current.filter((value) => value !== name));
+                            clearReview();
+                          }} />{name}
+                      </label>
+                    ))}
+                    {query && !visibleNames.length && <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-600">Không tìm thấy thành viên.</p>}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <input aria-label="Tên thành viên mới" placeholder="Tên thành viên mới" value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)}
+                      className={INPUT_CLASS + ' min-w-36 flex-1'} onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          addMember();
+                        }
+                      }} />
+                    <button type="button" className={SECONDARY_BUTTON} onClick={addMember} disabled={!newMemberName.trim()}>Thêm thành viên</button>
+                  </div>
+                </fieldset>
+              </details>
+            </section>
 
-              <div className="relative">
-                <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[#545f73] text-[16px]">
-                  search
-                </span>
-                <input
-                  id="member-search-box"
-                  type="text"
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Tìm tên hoặc SĐT..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-white rounded-lg border border-[#bec9c5] text-[13px] text-[#0F172A] placeholder:text-[#545f73] focus:outline-none focus:border-[#00463b]"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
-                {filteredPool.map((name) => {
-                  const identity = savedIdentities.find((i) => i.name === name);
-                  const checked = selectedNames.includes(name);
-                  const isSelf = name === ownerName;
-                  return (
-                    <label
-                      key={name}
-                      className="flex items-center justify-between p-2 rounded-lg bg-white hover:bg-[#F0FDF9]/60 transition-colors cursor-pointer border border-transparent hover:border-[#00463b]/20"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleMember(name)}
-                          className="w-4 h-4 rounded text-[#00463b] focus:ring-[#00463b] border-[#bec9c5]"
-                        />
-                        <div
-                          className={`w-7 h-7 rounded-full font-mono-num text-[10px] flex items-center justify-center font-bold shrink-0 ${
-                            isSelf ? 'bg-[#00463b] text-white' : 'bg-[#dce9ff] text-[#00463b]'
-                          }`}
-                        >
-                          {getInitials(name)}
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-semibold text-[13px] text-[#0F172A] leading-tight truncate">
-                            {name}{' '}
-                            {isSelf && <span className="text-[#545f73] text-[11px] font-normal">(Bạn)</span>}
-                          </span>
-                          <span className="font-mono-num text-[10px] text-[#545f73] truncate">
-                            {isSelf
-                              ? 'Trưởng nhóm • TCB 1903...'
-                              : identity?.phone || 'Thành viên tự do'}
-                          </span>
-                        </div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
+            {review && <DraftReview activity={review} headingRef={reviewRef} startsAt={startsAt} warnings={warnings}
+              identities={savedIdentities} disabled={!!pending}
+              onTitleChange={(title) => setReview({ ...review, title })} onDateChange={setStartsAt} />}
           </div>
-          </>
-          )}
-        </div>
 
-        <div className="px-4 sm:px-6 py-3.5 bg-[#eff4ff] flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-[#e5eeff]">
-          <span className="text-[12px] text-[#545f73]">
-            
-          </span>
-          {reviewActivity ? (
-            <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
-              <button type="button" disabled={isSubmitting} onClick={() => setReviewActivity(null)} className="px-4 py-2.5 rounded-lg border border-[#bec9c5] bg-white text-[#0F172A] font-semibold text-[13px] disabled:opacity-60">
-                Quay lại chỉnh sửa
-              </button>
-              <button type="button" disabled={isSubmitting} onClick={() => void handleConfirmReview()} className="px-5 py-2.5 rounded-lg bg-[#00463b] hover:bg-[#083E36] disabled:opacity-60 text-white font-semibold text-[13px] shadow-md flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[18px]">{isSubmitting ? 'progress_activity' : 'check_circle'}</span>
-                {isSubmitting ? 'Đang lưu...' : 'Duyệt và lưu hoạt động'}
-              </button>
-            </div>
-          ) : (
-          <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
-            
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={handleSubmit}
-              className="flex-1 sm:flex-initial px-5 py-2.5 rounded-lg bg-[#00463b] hover:bg-[#083E36] disabled:opacity-60 text-white font-semibold text-[13px] shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]">
-                {isSubmitting ? 'progress_activity' : 'auto_awesome'}
-              </span>
-              <span>
-                {isSubmitting ? 'AI đang phân tích...' : 'Phân tích AI & Khởi tạo hoạt động'}
-              </span>
+          <footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
+            <button type="button" disabled={!!pending} onClick={requestClose} className={SECONDARY_BUTTON}>Hủy</button>
+            <button type="button" disabled={busy || (review ? !review.title.trim() : !canAnalyze)}
+              onClick={() => void (review ? save() : analyze())} className={PRIMARY_BUTTON}>
+              <ModalIcon name={pending ? 'loading' : review ? 'check' : 'sparkles'} className={pending ? 'size-5 motion-safe:animate-spin' : 'size-5'} />
+              {pending === 'analyzing' ? 'AI đang phân tích…' : pending === 'saving' ? 'Đang tạo hoạt động…' : review ? 'Duyệt và tạo hoạt động' : 'Phân tích với AI'}
             </button>
-          </div>
-          )}
+          </footer>
         </div>
-      </div>
-    </div>
+      </dialog>
+      {confirmDiscard && <DiscardDraftDialog onBack={() => setConfirmDiscard(false)} onDiscard={onClose} />}
+    </>
   );
-};
+}
+
+function ReceiptAttachment({ file, disabled, onRemove }: { file: File; disabled: boolean; onRemove: () => void }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const previewUrl = URL.createObjectURL(file);
+    setUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [file]);
+
+  return <li className="flex items-center gap-3 rounded-xl border border-slate-200 bg-surface/70 p-2">
+    {url && <img src={url} alt="" className="size-10 shrink-0 rounded-lg border border-slate-200 object-cover" />}
+    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-slate-700 sm:text-sm" title={file.name}>{file.name}</span>
+    <button type="button" aria-label={'Xóa ảnh ' + file.name} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-60">
+      <ModalIcon name="close" className="size-4" />
+    </button>
+  </li>;
+}
+
+function DraftReview({ activity, headingRef, startsAt, warnings, identities, disabled, onTitleChange, onDateChange }: {
+  activity: Activity;
+  headingRef: React.Ref<HTMLHeadingElement>;
+  startsAt: string;
+  warnings: string[];
+  identities: SavedIdentity[];
+  disabled: boolean;
+  onTitleChange: (title: string) => void;
+  onDateChange: (date: string) => void;
+}) {
+  const payers = activity.members.filter((member) => member.advancePaid > 0);
+  const knownNames = new Set(identities.map((person) => person.name.toLowerCase()));
+
+  return <section aria-labelledby="activity-draft-heading" className="space-y-4 rounded-2xl border border-primary-container/25 bg-white p-4 shadow-sm sm:p-5">
+    <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-emerald-surface text-primary-container"><ModalIcon name="check" className="size-4" /></span>
+      <h3 id="activity-draft-heading" tabIndex={-1} ref={headingRef} className="font-bold">Bản nháp AI đã phân tích</h3>
+    </div>
+    <fieldset disabled={disabled} className="grid gap-3 rounded-xl border border-slate-200 bg-surface/70 p-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <label className="grid gap-1.5 text-xs font-semibold text-slate-600">
+        Tên hoạt động
+        <input value={activity.title} onChange={(event) => onTitleChange(event.target.value)} required className={INPUT_CLASS + ' font-semibold'} />
+      </label>
+      <label className="grid gap-1.5 text-xs font-semibold text-slate-600">
+        Thời gian bắt đầu
+        <input type="datetime-local" value={startsAt} onChange={(event) => onDateChange(event.target.value)} className={INPUT_CLASS} />
+      </label>
+    </fieldset>
+
+    <div>
+      <h4 className="text-sm font-bold">Thành viên tham gia <span className="font-medium text-slate-500">({activity.members.length} người)</span></h4>
+      <ul className="mt-2 flex flex-wrap gap-2">
+        {activity.members.map((member) => {
+          const isOwner = member.role === 'organizer';
+          const isNew = !isOwner && !knownNames.has(member.name.toLowerCase());
+          const style = isOwner ? 'border-primary-container/30 bg-emerald-surface' : isNew ? 'border-dashed border-primary-container/50 bg-emerald-surface' : 'border-slate-200 bg-slate-50';
+          return <li key={member.id} className={'inline-flex min-w-0 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold sm:text-sm ' + style}>
+            <span aria-hidden="true" className={'grid size-6 shrink-0 place-items-center rounded-full text-[10px] ' + (isOwner ? 'bg-primary-container text-white' : 'bg-slate-200 text-slate-700')}>
+              {getInitials(member.name)}
+            </span>
+            <span className="break-words">{member.name}</span>
+            {isNew && <span className="shrink-0 text-[11px] font-medium text-primary-container">Mới</span>}
+          </li>;
+        })}
+      </ul>
+    </div>
+
+    {activity.invoices.length > 0 && <div className="space-y-2.5">
+      <h4 className="text-sm font-bold">Chi tiết khoản chi và chia tiền dự kiến</h4>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-surface p-3">
+          <dt className="text-xs font-semibold text-slate-600">Tổng chi phí</dt>
+          <dd className="text-right font-bold tabular-nums">{formatVnd(activity.totalCost)}</dd>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-surface p-3">
+          <dt className="text-xs font-semibold text-slate-600">Người ứng tiền</dt>
+          <dd className="mt-1 space-y-1 text-sm font-bold text-primary-container">
+            {payers.map((member) => <div key={member.id} className="flex justify-between gap-2">
+              <span>{member.name}</span><span className="shrink-0 tabular-nums">{formatVnd(member.advancePaid)}</span>
+            </div>)}
+          </dd>
+        </div>
+      </dl>
+      <ul aria-label="Phần chi phí của từng thành viên" className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+        {activity.members.map((member) => <li key={member.id} className="flex justify-between gap-2 px-3.5 py-2.5 text-sm">
+          <span className="flex flex-wrap items-center gap-1.5 font-medium text-slate-700">
+            {member.name}
+            {member.advancePaid > 0 && <span className="rounded-full bg-emerald-surface px-2 py-0.5 text-xs font-semibold text-primary-container">Đã ứng</span>}
+          </span>
+          <span className="shrink-0 font-bold tabular-nums">{formatVnd(member.shouldPay)}</span>
+        </li>)}
+      </ul>
+      <details className="rounded-xl border border-slate-200 px-3.5 py-2">
+        <summary className="cursor-pointer py-1 text-sm font-semibold text-primary-container">Xem {activity.invoices.length} hóa đơn</summary>
+        <ul className="divide-y divide-slate-100 pt-1 text-sm">
+          {activity.invoices.map((invoice) => <li key={invoice.id} className="space-y-2 py-2.5">
+            <div className="flex justify-between gap-3">
+              <div><div className="font-semibold">{invoice.title}</div><div className="mt-0.5 text-xs text-slate-600">Người ứng {invoice.payerName}</div></div>
+              <span className="shrink-0 font-semibold tabular-nums">{formatVnd(invoice.amount)}</span>
+            </div>
+            {invoice.items.length > 0 && <ul className="space-y-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+              {invoice.items.map((item) => <li key={item.id} className="flex justify-between gap-2">
+                <span>{item.name}</span><span className="shrink-0 tabular-nums">{formatVnd(item.amount)}</span>
+              </li>)}
+            </ul>}
+          </li>)}
+        </ul>
+      </details>
+    </div>}
+
+    {warnings.length > 0 && <ul aria-label="Thông tin cần kiểm tra" className="list-disc space-y-1 rounded-xl bg-amber-50 py-3 pr-3 pl-8 text-xs text-amber-900">
+      {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+    </ul>}
+  </section>;
+}
+
+function DiscardDraftDialog({ onBack, onDiscard }: { onBack: () => void; onDiscard: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return <dialog ref={ref} role="alertdialog" aria-labelledby="discard-activity-title" aria-describedby="discard-activity-description"
+    className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl backdrop:bg-slate-900/45"
+    onCancel={(event) => {
+      event.preventDefault();
+      onBack();
+    }}>
+    <h3 id="discard-activity-title" className="text-lg font-bold text-slate-900">Bỏ bản nháp hiện tại?</h3>
+    <p id="discard-activity-description" className="mt-2 text-sm text-slate-600">Dữ liệu chưa lưu của hoạt động này sẽ bị mất khi đóng.</p>
+    <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <button type="button" autoFocus onClick={onBack} className={SECONDARY_BUTTON}>Tiếp tục chỉnh sửa</button>
+      <button type="button" onClick={onDiscard} className="min-h-11 rounded-xl bg-rose-700 px-4 py-2 text-sm font-bold text-white hover:bg-rose-800">Bỏ bản nháp</button>
+    </div>
+  </dialog>;
+}

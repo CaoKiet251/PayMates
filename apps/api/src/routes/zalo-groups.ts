@@ -51,15 +51,24 @@ zaloGroupRoutes.post(`${activityPath}/group-link-code`, async (c) => {
   if (!id.success) return notFound(c);
   if (!isZaloLinkConfigured()) return c.json({ code: "ZALO_NOT_CONFIGURED", message: "Liên kết Zalo Bot chưa được cấu hình." }, 503);
 
+  const onlyIfMissing = (await readBody(c.req.raw)).onlyIfMissing === true;
   const where = { id: id.data, organizerPersonId: actor.id };
   const code = randomBytes(16).toString("hex");
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  const issuedAt = new Date();
+  const expiresAt = new Date(issuedAt.getTime() + 15 * 60 * 1000);
   const updated = await prisma.activity.updateMany({
-    where: { ...where, zaloGroupChatId: null },
+    where: {
+      ...where, zaloGroupChatId: null,
+      OR: onlyIfMissing ? [{ zaloGroupCodeExpiresAt: null }, { zaloGroupCodeExpiresAt: { lte: issuedAt } }] : undefined,
+    },
     data: { zaloGroupLinkId: randomUUID(), zaloGroupCodeHash: hashToken(code), zaloGroupCodeExpiresAt: expiresAt },
   });
   if (!updated.count) {
-    if (!await prisma.activity.findUnique({ where, select: { id: true } })) return notFound(c);
+    const activity = await prisma.activity.findUnique({ where, select: { zaloGroupChatId: true } });
+    if (!activity) return notFound(c);
+    if (onlyIfMissing && activity.zaloGroupChatId === null) {
+      return c.json({ code: "ZALO_GROUP_CODE_EXISTS", message: "Hoạt động đã có mã liên kết nhóm còn hiệu lực." }, 409);
+    }
     return c.json({ code: "ZALO_GROUP_ALREADY_LINKED", message: "Hoạt động đã liên kết nhóm Zalo." }, 409);
   }
   c.header("Cache-Control", "no-store");

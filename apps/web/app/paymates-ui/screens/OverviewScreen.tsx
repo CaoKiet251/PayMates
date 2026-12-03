@@ -255,7 +255,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                     </div>
                     <div className="flex min-w-0 flex-col items-center px-2 text-center">
                       <span className="font-mono-num text-[10px] text-[#545f73] uppercase">
-                        {act.status === 'completed' ? 'Đã quyết toán' : 'Bạn ứng trước'}
+                        Tiền tạm ứng
                       </span>
                       <span className="font-mono-num text-[13px] sm:text-[15px] text-[#00463b] font-bold mt-0.5 truncate">
                         {formatVnd(act.advancePaid)}
@@ -326,7 +326,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                       <span className="text-[#545f73]">
                         Tiến độ:{' '}
                         <strong className="text-[#0F172A] font-medium">
-                          {act.settledCount}/{act.totalMembers} đã gửi
+                          {act.settledCount}/{act.totalMembers} không còn nợ
                         </strong>
                       </span>
                       <span className="font-mono-num text-[13px] text-[#059669] font-semibold">
@@ -542,15 +542,15 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                           <button
                             type="button"
                             onClick={() =>
-                              onNotify(`Đã gửi nhắc chuyển ${formatVnd(Math.abs(m.netBalance))} tới ${m.name}`, 'send', 'success')
+                              onNotify(`Đã gửi nhắc chuyển ${formatVnd(m.amountDue ?? 0)} tới ${m.name}`, 'send', 'success')
                             }
                             className="px-2.5 py-1 rounded-lg bg-[#FFF1F2] text-[#E11D48] font-semibold text-[11px] hover:bg-[#E11D48] hover:text-white transition-colors cursor-pointer"
                           >
-                            Nhắc ({formatVnd(Math.abs(m.netBalance))})
+                            Nhắc ({formatVnd(m.amountDue ?? 0)})
                           </button>
                         ) : (
                           <span className="px-2.5 py-1 rounded-full bg-[#F0FDF9] text-[#059669] text-[11px] font-semibold">
-                            {m.role === 'organizer' ? 'Đã ứng tiền' : 'Đã hoàn tất'}
+                            Không còn nợ
                           </span>
                         )}
                       </div>

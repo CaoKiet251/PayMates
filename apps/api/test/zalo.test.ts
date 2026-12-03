@@ -123,12 +123,18 @@ test("group reminders require a current preview and call Zalo once per request",
 
   assert.equal((await groupView()).status, "unlinked");
   assert.equal((await post(`${groupPath}/group-link-code`, {}, guest.accessToken)).status, 404);
-  const expired = await issue();
+  const autoIssue = () => post(`${groupPath}/group-link-code`, { onlyIfMissing: true }, owner.accessToken);
+  const attempts = await Promise.all([autoIssue(), autoIssue()]);
+  assert.deepEqual(attempts.map((response) => response.status).sort(), [201, 409]);
+  const expired = (await attempts.find((response) => response.status === 201)!.json()).command;
   await prisma.activity.update({ where: { id }, data: { zaloGroupCodeExpiresAt: new Date(0) } });
   assert.equal((await deliver(expired)).status, 200);
   assert.equal((await groupView()).status, "unlinked");
 
   const command = await issue();
+  const alreadyPending = await autoIssue();
+  assert.equal(alreadyPending.status, 409);
+  assert.equal((await alreadyPending.json()).code, "ZALO_GROUP_CODE_EXISTS");
   assert.equal((await deliver(command, "GROUP", groupChatId, "wrong-secret")).status, 401);
   assert.equal((await deliver(command, "PRIVATE")).status, 200);
   assert.equal((await groupView()).status, "pending");

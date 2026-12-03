@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Activity, Invoice, ScreenId } from '../types';
 import { formatNumberVnd, formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
+import { invoiceAllocationLines, memberShare } from '../invoice-allocation';
 
 interface InvoiceDetailScreenProps {
   userName: string;
@@ -32,19 +33,15 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
   const [mobileView, setMobileView] = useState<'alloc' | 'receipt'>('alloc');
   const [zoomOpen, setZoomOpen] = useState(false);
 
+  const allocationLines = invoiceAllocationLines(invoice);
   const memberObligations = activity.members.map((m) => {
-    let share = 0;
-    invoice.items.forEach((it) => {
-      if (it.participantIds.includes(m.id) && it.participantIds.length > 0) {
-        share += it.amount / it.participantIds.length;
-      }
-    });
+    const share = allocationLines.reduce((sum, line) => sum + (memberShare(line, m.id) ?? 0), 0);
     const isPayer = m.id === invoice.payerId;
     return {
       ...m,
-      invoiceShare: Math.round(share),
+      invoiceShare: share,
       isPayer,
-      netForInvoice: isPayer ? invoice.amount - Math.round(share) : -Math.round(share),
+      netForInvoice: (isPayer ? invoice.amount : 0) - share,
     };
   });
 
@@ -183,7 +180,6 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
               <div className="flex flex-col gap-2.5">
                 {invoice.items.map((item, idx) => {
                   const pCount = item.participantIds.length;
-                  const perPerson = pCount > 0 ? Math.round(item.amount / pCount) : 0;
                   const isSpecial =
                     item.hasAlcohol || item.participantIds.length < activity.members.length;
 
@@ -216,7 +212,7 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
                                 isSpecial ? 'text-[#B45309] font-medium' : 'text-[#545f73]'
                               }`}
                             >
-                              Chia {pCount} người • {formatNumberVnd(perPerson)} đ/người
+                              Chia {pCount} người
                             </span>
                           </div>
                         </div>

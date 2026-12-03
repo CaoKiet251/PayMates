@@ -157,10 +157,10 @@ export const paymatesApi = {
     return request<{ ok: true }>(`/activities/${activityId}/settlements/mark-paid`, { method: "POST", body: JSON.stringify({ memberId }) });
   },
   sendZaloReminder(input: { activityId: string; memberId: string; text: string }) {
-    return request<{ ok: true }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
+    return request<{ ok: boolean }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
   },
-  createZaloGroupLinkCode(activityId: string) {
-    return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST" });
+  createZaloGroupLinkCode(activityId: string, onlyIfMissing = false) {
+    return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST", body: JSON.stringify({ onlyIfMissing }) });
   },
   unlinkZaloGroup(activityId: string, linkId: string) {
     return request<{ ok: true }>(`/zalo/activities/${activityId}/group-unlink`, { method: "POST", body: JSON.stringify({ linkId }) });
@@ -181,7 +181,7 @@ export interface ApiGroup { id: string; name: string; description?: string | nul
 export interface ApiReceipt { id: string; code: string; title: string; merchantName?: string | null; amount: number; status: string; imageUrl?: string | null; payerId: string; payerName: string; participantIds: string[]; items: Array<{ id: string; name: string; amount: number; participantIds: string[] }>; }
 export interface ApiActivity { id: string; title: string; description?: string | null; status: string; startsAt?: string | null; totalCost: number; organizer: ApiPerson; totalMembers: number; members: ApiMember[]; invoiceCount: number; }
 export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; canSendZaloReminders?: boolean; canManagePaymentAccount?: boolean; zaloGroup?: ZaloGroupState; invoices: ApiReceipt[]; }
-export interface ApiSummary { activityId: string; totalCost: number; paymentReady: boolean; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; amountDue: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
+export interface ApiSummary { activityId: string; totalCost: number; paymentReady: boolean; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; amountPaid?: number; amountDue: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
 export interface ApiSettlement { id: string; debtorId: string; creditorId: string; amount: number; status: string; paidAt?: string | null; }
 export interface ApiReceiptDraft {
   title: string;
