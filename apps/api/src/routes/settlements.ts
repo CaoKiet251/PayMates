@@ -17,9 +17,14 @@ function allocateVnd(owed: Map<string, number>, amount: number, participants: { 
 async function activitySummary(activityId: string, actorId?: string, db: Prisma.TransactionClient = prisma) {
   const activity = await db.activity.findUnique({
     where: { id: activityId, AND: actorId ? activityAccess(actorId) : undefined },
-    include: { members: { include: { person: true } }, receipts: { include: { participants: true, items: { include: { participants: true } } } }, settlements: true },
+    include: balanceRelations,
   });
-  if (!activity) return null;
+  return activity ? calculateActivityBalance(activity, actorId) : null;
+}
+
+export const balanceRelations = { members: { include: { person: true } }, receipts: { include: { participants: true, items: { include: { participants: true } } } }, settlements: true } satisfies Prisma.ActivityInclude;
+
+export function calculateActivityBalance(activity: Prisma.ActivityGetPayload<{ include: typeof balanceRelations }>, actorId?: string) {
   const paidBy = new Map<string, number>();
   const owedBy = new Map<string, number>();
   const repaidBy = new Map<string, number>();
@@ -47,7 +52,7 @@ async function activitySummary(activityId: string, actorId?: string, db: Prisma.
     return { ...memberView(member), phone: actorId ? member.person.phone : undefined, advancePaid, shouldPay, netBalance, amountDue,
       paidStatus: amountDue > 0 ? "unpaid" : "settled" };
   });
-  return { activityId, totalCost: activity.receipts.reduce((sum, receipt) => sum + receipt.amount, 0), paymentReady, members,
+  return { activityId: activity.id, totalCost: activity.receipts.reduce((sum, receipt) => sum + receipt.amount, 0), paymentReady, members,
     settlements: actorId ? activity.settlements : [], settledCount: members.filter((member) => member.paidStatus === "settled").length };
 }
 

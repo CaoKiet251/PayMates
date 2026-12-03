@@ -9,15 +9,16 @@ interface OcrAddInvoiceModalProps {
   onClose: () => void;
   members: MemberSettlement[];
   initialFile?: File | null;
+  initialText?: string;
   nextCodeNumber: number;
-  onSaveInvoice: (invoice: Invoice, isDraft?: boolean) => void;
+  onSaveInvoice: (invoice: Invoice, isDraft?: boolean) => Promise<boolean>;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
   onDraftReady?: (draft: Omit<AiInvoiceDraft, 'activityId' | 'version'>) => void;
 }
 
 interface EditableItem { id: string; name: string; amount: number; participantIds: string[]; }
 
-export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, onClose, members, initialFile, nextCodeNumber, onSaveInvoice, onNotify, onDraftReady }) => {
+export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, onClose, members, initialFile, initialText = '', nextCodeNumber, onSaveInvoice, onNotify, onDraftReady }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -35,19 +36,30 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
   const [splitInstruction, setSplitInstruction] = useState('');
   const [splitMode, setSplitMode] = useState<'equal' | 'custom'>('equal');
   const [isSplitRecording, setIsSplitRecording] = useState(false);
+  const [description, setDescription] = useState(initialText);
+  const [isSaving, setIsSaving] = useState(false);
+  const inFlightSave = useRef(false);
+
+  useEffect(() => {
+    if (isOpen) setDescription(initialText);
+  }, [isOpen, initialText]);
+
+  useEffect(() => () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
 
   useEffect(() => {
     if (!isOpen) return;
     setPayerId((prev) => members.some((member) => member.id === prev) ? prev : members[0]?.id || '');
     if (initialFile) void runOcr(initialFile);
-  }, [isOpen, initialFile, members]);
+  }, [isOpen, initialFile]);
 
   if (!isOpen) return null;
 
   const reset = () => {
     setStep('input'); setTitle(''); setMerchantName(''); setReceiptCode(''); setTimestamp(''); setItems([]); setImagePreview(null); setSplitInstruction(''); setSplitMode('equal'); setIsSplitRecording(false); setIsProcessing(false);
   };
-  const close = () => { streamRef.current?.getTracks().forEach((track) => track.stop()); reset(); onClose(); };
+  const close = () => { if (inFlightSave.current) return; streamRef.current?.getTracks().forEach((track) => track.stop()); reset(); onClose(); };
   const total = items.reduce((sum, item) => sum + Math.max(0, Number(item.amount) || 0), 0);
   const allMemberIds = members.map((member) => member.id);
 
@@ -70,6 +82,14 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
     finally { setIsProcessing(false); }
   };
 
+  const parseDescription = async () => {
+    if (!description.trim()) return;
+    setIsProcessing(true);
+    try { applyDraft(await paymatesApi.parseReceiptText(description.trim()), 'voice'); }
+    catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể đọc mô tả.', 'error', 'error'); }
+    finally { setIsProcessing(false); }
+  };
+
   const toggleRecording = async () => {
     if (isRecording && recorderRef.current) { recorderRef.current.stop(); return; }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { onNotify('Trình duyệt không hỗ trợ ghi âm.', 'warning', 'error'); return; }
@@ -81,6 +101,7 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
         stream.getTracks().forEach((track) => track.stop()); setIsRecording(false); setIsProcessing(true);
         try {
           const transcript = await paymatesApi.transcribe(chunksRef.current, recorder.mimeType);
+          setDescription(transcript.transcript);
           applyDraft(await paymatesApi.parseReceiptText(transcript.transcript), 'voice');
           onNotify('Đã chuyển voice thành hóa đơn nháp.', 'check_circle', 'success');
         } catch (error) { onNotify(error instanceof Error ? error.message : 'Không thể phân tích voice.', 'error', 'error'); }
@@ -125,20 +146,29 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
     } catch { onNotify('Không thể truy cập microphone.', 'error', 'error'); }
   };
 
-  const save = (isDraft: boolean) => {
+  const save = async (isDraft: boolean) => {
+    if (inFlightSave.current) return;
     const payer = members.find((member) => member.id === payerId) || members[0];
     if (!payer || !title.trim() || total <= 0 || items.some((item) => item.participantIds.length === 0)) { onNotify('Vui lòng hoàn thiện tên, số tiền và người tham gia cho từng món.', 'warning', 'error'); return; }
     const participants = Array.from(new Set(items.flatMap((item) => item.participantIds)));
     const invoiceItems: InvoiceItem[] = items.map((item) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participantIds, icon: 'restaurant' }));
-    onSaveInvoice({ id: `invoice-draft-${Date.now()}`, code: receiptCode || `HD #${nextCodeNumber}`, title: title.trim(), merchantName, timestamp, amount: total, payerId: payer.id, payerName: payer.name, participantIds: participants, perPersonNote: `${formatNumberVnd(Math.round(total / Math.max(1, participants.length)))} / người`, status: isDraft ? 'clarification' : 'approved', icon: 'receipt_long', items: invoiceItems }, isDraft);
-    close();
+    inFlightSave.current = true;
+    setIsSaving(true);
+    let saved = false;
+    try {
+      saved = await onSaveInvoice({ id: `invoice-draft-${Date.now()}`, code: receiptCode || `HD #${nextCodeNumber}`, title: title.trim(), merchantName, timestamp, amount: total, payerId: payer.id, payerName: payer.name, participantIds: participants, perPersonNote: `${formatNumberVnd(Math.round(total / Math.max(1, participants.length)))} / người`, status: isDraft ? 'clarification' : 'approved', icon: 'receipt_long', items: invoiceItems }, isDraft);
+    } finally {
+      inFlightSave.current = false;
+      setIsSaving(false);
+    }
+    if (saved) close();
   };
 
   return <div className="fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3 sm:p-4" onClick={close}>
     <div className="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl" onClick={(event) => event.stopPropagation()}>
       <div className="bg-[#00463b] px-5 py-4 text-white flex items-center justify-between"><div><h3 className="font-bold text-lg">Thêm hóa đơn bằng AI</h3><p className="text-xs text-[#a9f0df]">{step === 'input' ? 'Bắt đầu bằng ảnh hoặc voice' : step === 'review' ? 'Kiểm tra dữ liệu AI nhận diện' : 'Chọn cách chia cho từng món'}</p></div><button type="button" onClick={close} className="p-2 hover:bg-white/15 rounded-lg"><span className="material-symbols-outlined">close</span></button></div>
-      {step === 'input' && <div className="p-8 flex flex-col items-center gap-5 text-center"><div className="w-20 h-20 rounded-3xl bg-[#F0FDF9] text-[#00463b] flex items-center justify-center"><span className="material-symbols-outlined text-4xl">receipt_long</span></div><div><h4 className="text-xl font-bold text-[#0b1c30]">Bạn muốn thêm hóa đơn thế nào?</h4><p className="text-sm text-[#64748b] mt-1">Chọn ảnh hóa đơn hoặc mô tả bằng giọng nói. Item sẽ xuất hiện sau khi AI đọc xong.</p></div><div className="flex flex-col sm:flex-row gap-3"><input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void runOcr(file); }} /><button type="button" onClick={() => fileInputRef.current?.click()} disabled={isProcessing} className="px-5 py-3 rounded-xl bg-[#00463b] text-white font-semibold flex items-center gap-2 disabled:opacity-50"><span className="material-symbols-outlined">upload_file</span>Chọn ảnh hóa đơn</button><button type="button" onClick={() => void toggleRecording()} disabled={isProcessing} className={`px-5 py-3 rounded-xl border border-[#00463b] text-[#00463b] font-semibold flex items-center gap-2 disabled:opacity-50 ${isRecording ? 'bg-[#fee2e2] border-[#dc2626] text-[#dc2626]' : ''}`}><span className="material-symbols-outlined">mic</span>{isRecording ? 'Dừng ghi âm' : 'Mô tả bằng voice'}</button></div>{isProcessing && <p className="text-sm text-[#00463b] animate-pulse">AI đang xử lý...</p>}</div>}
-      {step !== 'input' && <div className="p-5 grid grid-cols-1 lg:grid-cols-[0.9fr_1.1fr] gap-5"><div className="space-y-3">{imagePreview && <img src={imagePreview} alt="Ảnh hóa đơn" className="w-full max-h-72 object-cover rounded-xl border" />}<div className="rounded-xl bg-[#F8FAFC] p-4"><label className="text-xs font-semibold">Tên hóa đơn</label><input value={title} onChange={(event) => setTitle(event.target.value)} className="w-full mt-1 p-2 rounded-lg border" /><label className="text-xs font-semibold block mt-3">Cửa hàng</label><input value={merchantName} onChange={(event) => setMerchantName(event.target.value)} className="w-full mt-1 p-2 rounded-lg border" /><label className="text-xs font-semibold block mt-3">Người thanh toán</label><select value={payerId} onChange={(event) => setPayerId(event.target.value)} className="w-full mt-1 p-2 rounded-lg border">{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></div></div><div className="space-y-3"><div className="rounded-xl border p-4"><div className="flex items-center justify-between mb-3"><h4 className="font-bold">{step === 'review' ? 'Các món AI nhận diện' : 'Phân bổ từng món'}</h4>{step === 'review' && <button type="button" onClick={() => setStep('allocation')} className="px-3 py-2 rounded-lg bg-[#00463b] text-white text-sm">Tiếp tục chia</button>}</div>{items.map((item) => <div key={item.id} className="border-b last:border-0 py-3"><div className="flex justify-between gap-2"><input value={item.name} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, name: event.target.value } : entry))} className="font-semibold flex-1 border-b border-transparent focus:border-[#00463b] outline-none" /><input type="number" value={item.amount} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, amount: Number(event.target.value) } : entry))} className="w-28 text-right font-semibold border-b border-transparent focus:border-[#00463b] outline-none" /></div>{step === 'allocation' && <div className="flex flex-wrap gap-2 mt-2">{members.map((member) => <button type="button" key={member.id} onClick={() => toggleParticipant(item.id, member.id)} className={`px-2 py-1 rounded-full text-xs ${item.participantIds.includes(member.id) ? 'bg-[#00463b] text-white' : 'bg-slate-100 text-slate-500'}`}>{member.name}</button>)}</div>}</div>)}</div>{step === 'allocation' && <><div className="rounded-xl bg-[#F0FDF9] p-3"><div className="flex gap-2"><button type="button" onClick={applyEqualSplit} className="px-3 py-2 rounded-lg bg-white text-sm border">Chia đều</button><input value={splitInstruction} onChange={(event) => setSplitInstruction(event.target.value)} placeholder="VD: Lan không uống bia..." className="flex-1 p-2 rounded-lg border" /><button type="button" onClick={() => void handleAiSplit()} disabled={isProcessing} className="px-3 py-2 rounded-lg bg-[#00463b] text-white text-sm">AI chia</button></div></div><div className="flex justify-between items-center border-t pt-4"><strong>Tổng: {formatVnd(total)}</strong><div className="flex gap-2"><button type="button" onClick={() => save(true)} className="px-3 py-2 rounded-lg border text-sm">Lưu nháp</button><button type="button" onClick={() => save(false)} disabled={isProcessing} className="px-4 py-2 rounded-lg bg-[#00463b] text-white text-sm">Lưu hóa đơn</button></div></div></>}</div></div>}
+      {step === 'input' && <div className="p-8 flex flex-col items-center gap-5 text-center"><div className="w-20 h-20 rounded-3xl bg-[#F0FDF9] text-[#00463b] flex items-center justify-center"><span className="material-symbols-outlined text-4xl">receipt_long</span></div><div><h4 className="text-xl font-bold text-[#0b1c30]">Bạn muốn thêm hóa đơn thế nào?</h4><p className="text-sm text-[#64748b] mt-1">Chọn ảnh hóa đơn hoặc mô tả bằng giọng nói. Item sẽ xuất hiện sau khi AI đọc xong.</p></div><div className="flex flex-col sm:flex-row gap-3"><input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void runOcr(file); }} /><button type="button" onClick={() => fileInputRef.current?.click()} disabled={isProcessing} className="px-5 py-3 rounded-xl bg-[#00463b] text-white font-semibold flex items-center gap-2 disabled:opacity-50"><span className="material-symbols-outlined">upload_file</span>Chọn ảnh hóa đơn</button><button type="button" onClick={() => void toggleRecording()} disabled={isProcessing} className={`px-5 py-3 rounded-xl border border-[#00463b] text-[#00463b] font-semibold flex items-center gap-2 disabled:opacity-50 ${isRecording ? 'bg-[#fee2e2] border-[#dc2626] text-[#dc2626]' : ''}`}><span className="material-symbols-outlined">mic</span>{isRecording ? 'Dừng ghi âm' : 'Mô tả bằng voice'}</button></div><label className="w-full max-w-lg text-left text-sm font-semibold">Mô tả hóa đơn<textarea className="mt-1 w-full rounded-lg border p-2" value={description} onChange={(event) => setDescription(event.target.value)} /></label><button type="button" disabled={isProcessing || !description.trim()} onClick={() => void parseDescription()} className="rounded-lg bg-[#00463b] px-4 py-2 text-white disabled:opacity-50">Đọc mô tả</button>{isProcessing && <p role="status" className="text-sm text-[#00463b]">AI đang xử lý…</p>}</div>}
+      {step !== 'input' && <div className="p-5 grid grid-cols-1 lg:grid-cols-[0.9fr_1.1fr] gap-5"><div className="space-y-3">{imagePreview && <img src={imagePreview} alt="Ảnh hóa đơn" className="w-full max-h-72 object-cover rounded-xl border" />}<div className="rounded-xl bg-[#F8FAFC] p-4"><label className="text-xs font-semibold">Tên hóa đơn</label><input value={title} onChange={(event) => setTitle(event.target.value)} className="w-full mt-1 p-2 rounded-lg border" /><label className="text-xs font-semibold block mt-3">Cửa hàng</label><input value={merchantName} onChange={(event) => setMerchantName(event.target.value)} className="w-full mt-1 p-2 rounded-lg border" /><label className="text-xs font-semibold block mt-3">Người thanh toán</label><select value={payerId} onChange={(event) => setPayerId(event.target.value)} className="w-full mt-1 p-2 rounded-lg border">{members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></div></div><div className="space-y-3"><div className="rounded-xl border p-4"><div className="flex items-center justify-between mb-3"><h4 className="font-bold">{step === 'review' ? 'Các món AI nhận diện' : 'Phân bổ từng món'}</h4>{step === 'review' && <button type="button" onClick={() => setStep('allocation')} className="px-3 py-2 rounded-lg bg-[#00463b] text-white text-sm">Tiếp tục chia</button>}</div>{items.map((item) => <div key={item.id} className="border-b last:border-0 py-3"><div className="flex justify-between gap-2"><input value={item.name} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, name: event.target.value } : entry))} className="font-semibold flex-1 border-b border-transparent focus:border-[#00463b] outline-none" /><input type="number" value={item.amount} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, amount: Number(event.target.value) } : entry))} className="w-28 text-right font-semibold border-b border-transparent focus:border-[#00463b] outline-none" /></div>{step === 'allocation' && <div className="flex flex-wrap gap-2 mt-2">{members.map((member) => <button type="button" key={member.id} onClick={() => toggleParticipant(item.id, member.id)} className={`px-2 py-1 rounded-full text-xs ${item.participantIds.includes(member.id) ? 'bg-[#00463b] text-white' : 'bg-slate-100 text-slate-500'}`}>{member.name}</button>)}</div>}</div>)}</div>{step === 'allocation' && <><div className="rounded-xl bg-[#F0FDF9] p-3"><div className="flex gap-2"><button type="button" onClick={applyEqualSplit} className="px-3 py-2 rounded-lg bg-white text-sm border">Chia đều</button><input value={splitInstruction} onChange={(event) => setSplitInstruction(event.target.value)} placeholder="VD: Lan không uống bia..." className="flex-1 p-2 rounded-lg border" /><button type="button" onClick={() => void handleAiSplit()} disabled={isProcessing} className="px-3 py-2 rounded-lg bg-[#00463b] text-white text-sm">AI chia</button></div></div><div className="flex justify-between items-center border-t pt-4"><strong>Tổng: {formatVnd(total)}</strong><div className="flex gap-2"><button type="button" onClick={() => void save(true)} disabled={isSaving} className="px-3 py-2 rounded-lg border text-sm">Lưu nháp</button><button type="button" onClick={() => void save(false)} disabled={isProcessing || isSaving} className="px-4 py-2 rounded-lg bg-[#00463b] text-white text-sm">{isSaving ? 'Đang lưu…' : 'Lưu hóa đơn'}</button></div></div></>}</div></div>}
       <style>{`div[class*="rounded-xl border p-4"] > div[class*="items-center justify-between"] > button, div[class*="rounded-xl bg-[#F0FDF9] p-3"] { display: none; }`}</style>
       {step === 'allocation' && <div className="mt-4 rounded-xl border border-[#E2E8F0] bg-[#F0FDF9] p-4">
         <label className="text-sm font-semibold text-[#0b1c30]">Mô tả cách chia custom</label>
@@ -166,7 +196,7 @@ export const OcrAddInvoiceModal: React.FC<OcrAddInvoiceModalProps> = ({ isOpen, 
         </div>
         <div className="flex items-center justify-between gap-3">
           <strong className="text-sm text-[#0b1c30]">Tổng: {formatVnd(total)}</strong>
-          {splitMode === 'custom' ? <button type="button" onClick={() => setStep('allocation')} className="ml-auto rounded-lg bg-[#00463b] px-4 py-2.5 text-sm font-semibold text-white shadow-sm">Tiếp tục chia</button> : <button type="button" onClick={() => save(false)} disabled={isProcessing} className="ml-auto rounded-lg bg-[#00463b] px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-50">Lưu hóa đơn</button>}
+          {splitMode === 'custom' ? <button type="button" onClick={() => setStep('allocation')} className="ml-auto rounded-lg bg-[#00463b] px-4 py-2.5 text-sm font-semibold text-white shadow-sm">Tiếp tục chia</button> : <button type="button" onClick={() => void save(false)} disabled={isProcessing || isSaving} className="ml-auto rounded-lg bg-[#00463b] px-4 py-2.5 text-sm font-semibold text-white shadow-sm disabled:opacity-50">{isSaving ? 'Đang lưu…' : 'Lưu hóa đơn'}</button>}
         </div>
       </div>}
     </div>

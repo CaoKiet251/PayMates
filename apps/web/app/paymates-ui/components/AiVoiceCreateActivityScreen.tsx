@@ -5,20 +5,15 @@ import { ActivityVoiceDraft } from '../agent/activityDraft';
 
 interface AiVoiceCreateActivityScreenProps {
   draft: ActivityVoiceDraft;
-  userName: string;
   onClose: () => void;
 }
 
-function displayValue(value: string | null | undefined, fallback = 'AI đang chờ thông tin...') {
-  return value?.trim() ? value : fallback;
-}
-
-export const AiVoiceCreateActivityScreen: React.FC<AiVoiceCreateActivityScreenProps> = ({ draft, userName, onClose }) => {
+export const AiVoiceCreateActivityScreen: React.FC<AiVoiceCreateActivityScreenProps> = ({ draft, onClose }) => {
   const memberNames = useMemo(() => draft.members.map((member) => member.name).filter(Boolean), [draft.members]);
   const phaseLabel = draft.phase === 'submitting'
-    ? 'Đang gửi yêu cầu tạo hoạt động'
+    ? 'Đang tạo hoạt động'
     : draft.phase === 'confirming'
-      ? 'Đang chờ bạn xác nhận bằng giọng nói'
+      ? 'Chờ xác nhận tạo hoạt động'
       : draft.phase === 'success'
         ? 'Đã tạo hoạt động thành công'
         : draft.phase === 'error'
@@ -30,7 +25,7 @@ export const AiVoiceCreateActivityScreen: React.FC<AiVoiceCreateActivityScreenPr
   return <div className="min-h-[calc(100vh-4rem)] bg-[#f8f9ff] px-4 pb-12 pt-7 sm:px-8">
     <div className="mx-auto w-full max-w-6xl">
       <div className="mb-6 flex items-start justify-between gap-4">
-        <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#0d765f]">Voice workflow</p><h1 className="mt-2 text-3xl font-bold tracking-tight text-[#073f38]">Tạo hoạt động mới cùng AI</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Xin chào {userName}. Hãy nói thông tin hoạt động, AI sẽ tự điền vào bản nháp và hỏi lại phần còn thiếu.</p></div>
+        <h1 className="text-3xl font-bold tracking-tight text-[#073f38]">Tạo hoạt động cùng AI</h1>
         <button type="button" onClick={onClose} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 shadow-sm hover:bg-slate-50">Thoát</button>
       </div>
 
@@ -39,8 +34,8 @@ export const AiVoiceCreateActivityScreen: React.FC<AiVoiceCreateActivityScreenPr
 
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <ReadOnlyField label="Tên hoạt động" value={draft.title} pending={!draft.title} />
-          <ReadOnlyField label="Thời gian" value={displayValue(draft.startsAt, 'Chưa có thời gian cụ thể')} pending={!draft.startsAt} />
-          <ReadOnlyField label="Mô tả" value={draft.description} pending={!draft.description} wide />
+          {draft.startsAt && <ReadOnlyField label="Thời gian" value={draft.startsAt} pending={false} />}
+          {draft.description && <ReadOnlyField label="Mô tả" value={draft.description} pending={false} wide />}
           <ReadOnlyField label="Thành viên" value={memberNames.length ? memberNames.join(' · ') : ''} pending={!memberNames.length} wide />
         </div>
 

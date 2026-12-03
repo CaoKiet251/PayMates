@@ -262,3 +262,14 @@ model ActivityEvent {
   @@index([activityId, createdAt])
   @@map("activity_event")
 }
+
+model AiMutation {
+  actorId     String @map("actor_id") @db.Uuid
+  operation   String @db.VarChar(100)
+  requestId   String @map("request_id") @db.Uuid
+  payloadHash String @map("payload_hash") @db.Char(64)
+  result      Json?
+
+  @@id([actorId, operation, requestId])
+  @@map("ai_mutation")
+}

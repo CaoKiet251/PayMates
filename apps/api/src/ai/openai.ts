@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { env } from "../config/env.js";
 import { integrationFetch } from "../integrations/transport.js";
 import { createHash } from "node:crypto";
@@ -17,6 +18,7 @@ export async function createRealtimeClientSecret(actorId: string) {
   const response = await integrationFetch(`${API_URL}/realtime/client_secrets`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "OpenAI-Safety-Identifier": safetyIdentifier },
+    signal: AbortSignal.timeout(8_000),
     body: JSON.stringify({ session: { type: "realtime", model: env.OPENAI_REALTIME_MODEL, audio: { output: { voice: env.OPENAI_REALTIME_VOICE } } } }),
   });
   const body = await response.json().catch(() => null) as any;
@@ -41,10 +43,21 @@ function requireKey() {
   return env.OPENAI_API_KEY;
 }
 
-async function callResponses(input: unknown, schemaName: string, schema: Record<string, unknown>) {
+export async function callAssistantModel(input: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  const response = await integrationFetch(`${API_URL}/responses`, {
+    method: "POST", signal,
+    headers: { Authorization: `Bearer ${requireKey()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: env.OPENAI_LLM_MODEL, store: false, ...input }),
+  });
+  if (!response.ok) throw new AiProviderError("AI_PROVIDER_ERROR", "Trợ lý chưa nhận được phản hồi từ AI.");
+  return response.json();
+}
+
+async function callResponses(input: unknown, schemaName: string, schema: Record<string, unknown>, signal = AbortSignal.timeout(19_000)) {
   const key = requireKey();
   const response = await integrationFetch(`${API_URL}/responses`, {
     method: "POST",
+    signal,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: env.OPENAI_LLM_MODEL,
@@ -92,6 +105,7 @@ export async function transcribeAudio(file: File, language = "vi") {
     method: "POST",
     headers: { Authorization: `Bearer ${key}` },
     body: form,
+    signal: AbortSignal.timeout(19_000),
   });
   if (!response.ok) {
     if ([400, 415, 422].includes(response.status)) {
@@ -171,4 +185,89 @@ const splitSchema = {
 
 export async function splitItems(input: { instruction: string; items: unknown; members: unknown }) {
   return callResponses(`Phân bổ món trong hóa đơn theo hướng dẫn tiếng Việt. Chỉ dùng đúng id thành viên đã cung cấp. Hướng dẫn: ${input.instruction}\nMón: ${JSON.stringify(input.items)}\nThành viên: ${JSON.stringify(input.members)}`, "paymates_item_split", splitSchema);
+}
+
+const peopleMentions = z.array(z.string().min(1).max(120)).max(40);
+const agentPatch = {
+  create_activity: z.object({
+    title: z.string().min(1).max(160).nullable(),
+    members: peopleMentions.nullable(),
+    needsDetailedForm: z.boolean().nullable(),
+  }),
+  add_invoice: z.object({
+    title: z.string().min(1).max(160).nullable(),
+    merchantName: z.string().min(1).max(160).nullable(),
+    amountVnd: z.number().int().min(1).max(2_147_483_647).nullable(),
+    payer: z.string().min(1).max(120).nullable(),
+    participants: peopleMentions.nullable(),
+    allParticipants: z.boolean().nullable(),
+    needsDetailedForm: z.boolean().nullable(),
+  }),
+} as const;
+
+export const agentTurnInput = z.object({
+  intent: z.enum(["create_activity", "add_invoice"]),
+  text: z.string().trim().min(1).max(4000),
+  actorName: z.string().max(120),
+  context: z.object({
+    people: peopleMentions,
+    activityTitle: z.string().max(160).optional(),
+    draft: z.object({
+      title: z.string().max(160),
+      amountVnd: z.number().int().nullable(),
+      payer: z.string().max(120).optional(),
+      participants: peopleMentions,
+    }),
+  }),
+});
+
+export async function parseAgentTurn(input: z.infer<typeof agentTurnInput>, signal: AbortSignal) {
+  const schema = agentPatch[input.intent];
+  const { $schema, ...jsonSchema } = z.toJSONSchema(schema);
+  const result = await callResponses([
+    { role: "developer", content: [
+      "Trích xuất thay đổi cho bản nháp PayMates từ lời tiếng Việt. Đọc mọi trường trong cùng lượt.",
+      "Chỉ trả trường người dùng muốn điền hoặc sửa trong lượt này. Null nghĩa là giữ giá trị bản nháp.",
+      "Chuyển số tiền đã nêu sang VND nguyên (185k = 185000, 1,2 triệu = 1200000). Không đoán tiền hoặc người trả.",
+      "Giữ nguyên tên người được nhắc. Với 'mình' hoặc 'tôi', trả đúng cụm đó. Không thêm thành viên mặc định.",
+      "Chỉ đặt allParticipants=true khi người dùng yêu cầu cả nhóm/mọi người. Nếu liệt kê người, trả danh sách và không đặt cờ đó.",
+      "Khi sửa danh sách, trả danh sách đầy đủ sau thay đổi, dựa trên bản nháp. Khi không đổi, trả null.",
+      "Đặt needsDetailedForm=true khi tạo hoạt động kèm chi phí/hóa đơn, thêm nhiều hóa đơn hoặc cần phân bổ từng món; nếu chuyển lại chia đều một hóa đơn thì đặt false.",
+      "Tên hoạt động/hóa đơn có thể rút gọn từ nội dung đã nêu. Không sinh lời chào, câu hỏi hoặc lệnh ghi dữ liệu.",
+    ].join(" ") },
+    { role: "user", content: JSON.stringify(input) },
+  ], `paymates_${input.intent}_patch`, jsonSchema, signal);
+  const parsed = schema.safeParse(result);
+  if (!parsed.success) throw new AiProviderError("AI_INVALID_OUTPUT", "AI chưa đọc được yêu cầu. Bạn có thể sửa bản nháp trực tiếp.");
+  return parsed.data;
+}
+
+export async function createTranscriptionSecret(actorId: string) {
+  if (!env.OPENAI_REALTIME_ENABLED) {
+    throw new AiProviderError("REALTIME_DISABLED", "Chép lời trực tiếp đang tắt.", 404);
+  }
+  const response = await integrationFetch(`${API_URL}/realtime/client_secrets`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${requireKey()}`,
+      "Content-Type": "application/json",
+      "OpenAI-Safety-Identifier": createHash("sha256").update(actorId).digest("hex"),
+    },
+    body: JSON.stringify({
+      expires_after: { anchor: "created_at", seconds: 60 },
+      session: {
+        type: "transcription",
+        audio: { input: {
+          transcription: { model: "gpt-live-transcribe" },
+          turn_detection: null,
+        } },
+      },
+    }),
+    signal: AbortSignal.timeout(8_000),
+  });
+  const body = await response.json().catch(() => null) as { value?: string } | null;
+  if (!response.ok || typeof body?.value !== "string") {
+    throw new AiProviderError("REALTIME_UNAVAILABLE", "Không thể mở phiên chép lời trực tiếp.");
+  }
+  return { clientSecret: body.value };
 }

@@ -14,7 +14,7 @@ async function initialize() {
       readSecret(process.env.INTEGRATIONS_SECRET_ARN, z.record(z.string(), z.string()))
     ]);
     process.env.DATABASE_URL = url;
-    for (const key of ["OPENAI_API_KEY", "OPENAI_LLM_MODEL", "OPENAI_TRANSCRIBE_MODEL", "OPENAI_MAX_AUDIO_BYTES", "ZALO_BOT_TOKEN", "ZALO_WEBHOOK_SECRET"]) {
+    for (const key of ["OPENAI_API_KEY", "OPENAI_LLM_MODEL", "OPENAI_TRANSCRIBE_MODEL", "OPENAI_MAX_AUDIO_BYTES", "OPENAI_REALTIME_ENABLED", "OPENAI_REALTIME_MODEL", "OPENAI_REALTIME_VOICE", "ZALO_BOT_TOKEN", "ZALO_WEBHOOK_SECRET"]) {
       if (integrations[key]) process.env[key] = integrations[key];
     }
   }

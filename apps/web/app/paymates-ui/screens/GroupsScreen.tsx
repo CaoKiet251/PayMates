@@ -9,6 +9,7 @@ interface GroupsScreenProps {
   groups: SavedGroup[];
   identities: SavedIdentity[];
   onNavigate: (screen: ScreenId) => void;
+  onOpenAgent: () => void;
   onLogout: () => void;
   onAddGroup: (group: SavedGroup) => void;
   onUpdateGroup: (group: SavedGroup) => void;
@@ -27,6 +28,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   groups,
   identities,
   onNavigate,
+  onOpenAgent,
   onLogout,
   onAddGroup,
   onUpdateGroup,
@@ -239,6 +241,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
       activeTab="groups"
       userName={userName}
       onNavigate={onNavigate}
+      onOpenAgent={onOpenAgent}
       onLogout={onLogout}
       onNotify={(msg) => onNotify(msg)}
     >

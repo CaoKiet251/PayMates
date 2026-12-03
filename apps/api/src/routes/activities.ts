@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { activityAccess, asString, contactView, getActor, memberView, notFound, personNameView, prisma, readBody, receiptView, unauthorized, workspacePeople } from "./shared.js";
+import { AiMutationError, runAiMutation } from "../lib/ai-mutation.js";
 import { zaloGroupView } from "./zalo-groups.js";
 
 export const activityRoutes = new Hono();
@@ -26,6 +27,12 @@ activityRoutes.get("/", async (c) => {
 activityRoutes.post("/", async (c) => {
   const actor = await getActor(c.req.raw); if (!actor) return unauthorized(c);
   const input = await readBody(c.req.raw);
+  const names = z.array(z.string().trim().min(1).max(120)).max(40).safeParse(input.newMemberNames ?? []);
+  if (!names.success) return c.json({ code: "VALIDATION_ERROR", message: "Danh sách thành viên mới không hợp lệ." }, 422);
+  if (input.newMemberNames !== undefined && (
+    !asString(input.title) || asString(input.title).length > 160 ||
+    (!names.data.length && (!Array.isArray(input.personIds) || !input.personIds.length))
+  )) return c.json({ code: "VALIDATION_ERROR", message: "Kiểm tra tên hoạt động và danh sách thành viên." }, 422);
   const personIds = Array.isArray(input.personIds) ? [...new Set(input.personIds.map((id) => asString(id)).filter(Boolean))] : [];
   const receipts = Array.isArray(input.receipts) ? input.receipts : [];
   const memberIds = Array.from(new Set([actor.id, ...personIds]));
@@ -43,16 +50,29 @@ activityRoutes.post("/", async (c) => {
     if (Number(receipt?.amount) <= 0 || !asString(receipt?.title)) return c.json({ code: "VALIDATION_ERROR", message: "Hóa đơn cần có tên và số tiền hợp lệ." }, 422);
     if (hasInvalidDate(receipt?.purchasedAt)) return c.json({ code: "VALIDATION_ERROR", message: "Ngày hóa đơn không hợp lệ." }, 422);
   }
-  const activity = await prisma.$transaction(async (tx: any) => {
-    const created = await tx.activity.create({ data: { organizerPersonId: actor.id, savedGroupId: groupId || null, title: asString(input.title, "Hoạt động mới"), description: asString(input.description) || null, startsAt, status: "ACTIVE", bankName: asString(input.bankName) || null, bankAccount: asString(input.bankAccount) || null, bankHolder: asString(input.bankHolder) || null, members: { create: [{ personId: actor.id, role: "ORGANIZER" }, ...personIds.filter((id) => id !== actor.id).map((personId) => ({ personId, role: "MEMBER" }))] } } });
-    for (const [index, receipt] of (receipts as any[]).entries()) {
-      const participantIds = Array.isArray(receipt.participantIds) && receipt.participantIds.length > 0 ? receipt.participantIds : memberIds;
-      const items = Array.isArray(receipt.items) ? receipt.items : [];
-      await tx.receipt.create({ data: { activityId: created.id, payerId: asString(receipt.payerId) || actor.id, code: asString(receipt.code) || `HD #${index + 1}`, title: asString(receipt.title), merchantName: asString(receipt.merchantName) || null, amount: Math.round(Number(receipt.amount)), status: asString(receipt.status, "APPROVED").toUpperCase(), imageUrl: asString(receipt.imageUrl) || null, note: asString(receipt.note) || null, purchasedAt: optionalDate(receipt.purchasedAt), participants: { create: participantIds.map((personId: string) => ({ personId })) }, items: { create: items.map((item: any) => { const itemParticipantIds = Array.isArray(item.participantIds) && item.participantIds.length > 0 ? item.participantIds : participantIds; return { name: asString(item.name, "Món chưa đặt tên"), amount: Math.round(Number(item.amount) || 0), participants: { create: itemParticipantIds.map((personId: string) => ({ personId })) } }; }) } } });
-    }
-    return tx.activity.findUnique({ where: { id: created.id }, include: { organizer: true, members: { include: { person: true } }, receipts: true } });
-  });
-  return c.json({ id: activity.id, title: activity.title, status: activity.status.toLowerCase(), organizer: contactView(activity.organizer, actor.id), members: activity.members.map(memberView) }, 201);
+  try {
+    const activity = await runAiMutation(actor.id, "create_activity", input, async (tx) => {
+      if (names.data.length) {
+        const contacts = await tx.person.createManyAndReturn({
+          data: [...new Set(names.data)].map((displayName) => ({ displayName, contactOwnerId: actor.id })),
+          select: { id: true }
+        });
+        personIds.push(...contacts.map(({ id }) => id));
+      }
+      const created = await tx.activity.create({ data: { organizerPersonId: actor.id, savedGroupId: groupId || null, title: asString(input.title, "Hoạt động mới"), description: asString(input.description) || null, startsAt, status: "ACTIVE", bankName: asString(input.bankName) || null, bankAccount: asString(input.bankAccount) || null, bankHolder: asString(input.bankHolder) || null, members: { create: [{ personId: actor.id, role: "ORGANIZER" }, ...personIds.filter((id) => id !== actor.id).map((personId) => ({ personId, role: "MEMBER" }))] } } });
+      for (const [index, receipt] of (receipts as any[]).entries()) {
+        const participantIds = Array.isArray(receipt.participantIds) && receipt.participantIds.length > 0 ? receipt.participantIds : memberIds;
+        const items = Array.isArray(receipt.items) ? receipt.items : [];
+        await tx.receipt.create({ data: { activityId: created.id, payerId: asString(receipt.payerId) || actor.id, code: asString(receipt.code) || `HD #${index + 1}`, title: asString(receipt.title), merchantName: asString(receipt.merchantName) || null, amount: Math.round(Number(receipt.amount)), status: asString(receipt.status, "APPROVED").toUpperCase(), imageUrl: asString(receipt.imageUrl) || null, note: asString(receipt.note) || null, purchasedAt: optionalDate(receipt.purchasedAt), participants: { create: participantIds.map((personId: string) => ({ personId })) }, items: { create: items.map((item: any) => { const itemParticipantIds = Array.isArray(item.participantIds) && item.participantIds.length > 0 ? item.participantIds : participantIds; return { name: asString(item.name, "Món chưa đặt tên"), amount: Math.round(Number(item.amount) || 0), participants: { create: itemParticipantIds.map((personId: string) => ({ personId })) } }; }) } } });
+      }
+      const saved = await tx.activity.findUniqueOrThrow({ where: { id: created.id }, include: { organizer: true, members: { include: { person: true } } } });
+      return { id: saved.id, title: saved.title, status: saved.status.toLowerCase(), organizer: contactView(saved.organizer, actor.id), members: saved.members.map(memberView) };
+    });
+    return c.json(activity, 201);
+  } catch (error) {
+    if (error instanceof AiMutationError) return c.json({ code: "VALIDATION_ERROR", message: error.message }, error.status);
+    throw error;
+  }
 });
 
 activityRoutes.patch("/:activityId", async (c) => {

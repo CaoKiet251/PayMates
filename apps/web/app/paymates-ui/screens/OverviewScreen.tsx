@@ -8,25 +8,21 @@ interface OverviewScreenProps {
   userName: string;
   activities: Activity[];
   onNavigate: (screen: ScreenId) => void;
+  onOpenAgent: () => void;
   onLogout: () => void;
   onOpenActivityDetail: (activityId: string) => void;
-  onOpenAiCreate: (initialPrompt?: string) => void;
+  onOpenAiCreate: () => void;
   onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
 type FilterTab = 'all' | ActivityStatus;
 
-const VOICE_SAMPLES = [
-  'Tạo chuyến đi Vũng Tàu 2N1Đ gồm 4 người: Minh Trí, Lê Bình, Đỗ Mai, Trần Hoàng. Minh Trí ứng trước tiền phòng 3.200.000₫, chia đều cho cả 4 bạn.',
-  'Hôm qua ăn lẩu Haidilao 2.400.000₫ chia 5 người, Minh Trí ứng trước toàn bộ.',
-  'Tiền cà phê sáng nay 185.000₫ Minh Trí trả, chia 3 người gồm Trí, Bình, Mai.',
-];
-
 export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   userName,
   activities,
   onNavigate,
+  onOpenAgent,
   onLogout,
   onOpenActivityDetail,
   onOpenAiCreate,
@@ -36,8 +32,6 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
   const [drawerActivityId, setDrawerActivityId] = useState<string | null>(null);
-  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
-  const [voiceTranscript, setVoiceTranscript] = useState(VOICE_SAMPLES[0]);
 
   const counts = {
     all: activities.length,
@@ -111,6 +105,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
       activeTab="activities"
       userName={userName}
       onNavigate={onNavigate}
+      onOpenAgent={onOpenAgent}
       onLogout={onLogout}
       onNotify={(msg) => onNotify(msg)}
     >
@@ -153,8 +148,9 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
             />
             <button
               type="button"
-              onClick={() => setVoiceModalOpen(true)}
-              title="Nói lệnh tìm kiếm hoặc tạo nhanh"
+              onClick={onOpenAiCreate}
+              aria-label="Mở trợ lý tạo hoạt động"
+              title="Mở trợ lý tạo hoạt động"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#545f73] hover:text-[#00463b] hover:bg-[#e5eeff] transition-colors cursor-pointer"
             >
             </button>
@@ -592,106 +588,6 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
         </>
       )}
 
-      {/* VOICE FAST ACTION MODAL */}
-      {voiceModalOpen && (
-        <div
-          id="voice-fast-modal"
-          className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#213145]/60 backdrop-blur-sm"
-          onClick={() => setVoiceModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg bg-white rounded-xl shadow-2xl overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-6 py-4 bg-gradient-to-r from-[#F0FDF9] via-white to-[#eff4ff] flex items-center justify-between border-b border-[#e5eeff]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-lg bg-[#00463b] text-white flex items-center justify-center shadow-xs">
-                  <span className="material-symbols-outlined text-[22px] animate-pulse">
-                    graphic_eq
-                  </span>
-                </div>
-                <div className="flex flex-col">
-                  <h3 className="font-headline text-[18px] font-semibold text-[#0F172A]">
-                    Trợ lý giọng nói AI PayMates
-                  </h3>
-                  <span className="font-mono-num text-[11px] text-[#545f73] uppercase tracking-wider">
-                    Voice Fast Action
-                  </span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setVoiceModalOpen(false)}
-                className="w-8 h-8 rounded-lg hover:bg-[#e5eeff] flex items-center justify-center text-[#545f73] cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            <div className="p-6 flex flex-col items-center gap-4">
-              <div className="w-20 h-20 rounded-full bg-[#F0FDF9] text-[#00463b] flex items-center justify-center relative shadow-sm">
-                <span className="absolute inset-0 rounded-full border-2 border-[#00463b]/30 animate-ping pointer-events-none" />
-                <span className="material-symbols-outlined text-[36px] text-[#00463b]">mic</span>
-              </div>
-
-              <div className="w-full p-3.5 rounded-xl bg-[#eff4ff] border border-[#e5eeff]">
-                <span className="font-mono-num text-[11px] text-[#545f73] uppercase font-semibold">
-                  Văn bản AI ghi nhận tức thì
-                </span>
-                <textarea
-                  rows={3}
-                  value={voiceTranscript}
-                  onChange={(e) => setVoiceTranscript(e.target.value)}
-                  className="w-full mt-1.5 p-2 rounded-lg bg-white text-[#0F172A] text-[13px] font-medium border border-[#E2E8F0] focus:outline-none focus:border-[#00463b]"
-                />
-              </div>
-
-              <div className="w-full flex flex-col gap-1.5">
-                <span className="font-mono-num text-[11px] text-[#545f73] uppercase font-semibold">
-                  Câu lệnh gợi ý khác
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setVoiceTranscript(VOICE_SAMPLES[1])}
-                    className="px-2.5 py-1 rounded-full bg-[#e5eeff] hover:bg-[#dce9ff] text-[#0F172A] text-[12px] cursor-pointer"
-                  >
-                    🍲 Ăn lẩu Haidilao chia 5 người...
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVoiceTranscript(VOICE_SAMPLES[2])}
-                    className="px-2.5 py-1 rounded-full bg-[#e5eeff] hover:bg-[#dce9ff] text-[#0F172A] text-[12px] cursor-pointer"
-                  >
-                    ☕ Cafe sáng 185k chia 3 người...
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 bg-[#eff4ff] flex items-center justify-between border-t border-[#e5eeff]">
-              <button
-                type="button"
-                onClick={() => setVoiceModalOpen(false)}
-                className="px-4 py-2 rounded-lg bg-white hover:bg-[#e5eeff] text-[#0F172A] font-semibold text-[13px] cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setVoiceModalOpen(false);
-                  onOpenAiCreate(voiceTranscript);
-                }}
-                className="px-4 py-2.5 rounded-lg bg-[#00463b] hover:bg-[#083E36] text-white font-semibold text-[13px] shadow-md flex items-center gap-1.5 cursor-pointer"
-              >
-                <span className="material-symbols-outlined text-[18px]">auto_awesome</span>
-                <span>Phân tích &amp; Chuyển sang Tạo Hoạt Động AI</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </ShellLayout>
   );
 };

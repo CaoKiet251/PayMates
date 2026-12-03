@@ -6,6 +6,8 @@ const testDatabaseUrl = process.env.PAYMATES_TEST_DATABASE_URL;
 assert.ok(testDatabaseUrl, "Set PAYMATES_TEST_DATABASE_URL to a disposable PostgreSQL database.");
 process.env.DATABASE_URL = testDatabaseUrl;
 process.env.API_WEB_ORIGIN = "https://preview.example.test";
+process.env.OPENAI_API_KEY = "test-key";
+process.env.INTEGRATION_FUNCTION_NAME = "";
 
 const { default: app } = await import("../src/app.js");
 const { prisma } = await import("../src/lib/prisma.js");
@@ -120,4 +122,106 @@ test("public preview accepts browser login and keeps workspace data scoped to th
   assert.equal((await call("/me", "GET", refreshed.accessToken)).status, 200);
   assert.equal((await call("/auth/logout", "POST", refreshed.accessToken, { refreshToken: refreshed.refreshToken })).status, 204);
   assert.equal((await call("/me", "GET", refreshed.accessToken)).status, 401);
+});
+
+test("retrying an AI confirmation creates each activity, contact and receipt once", async () => {
+  const owner = await json(await call("/auth/register", "POST", undefined, {
+    email: `${randomUUID()}@example.test`, password: "ai-confirmation-password",
+    displayName: "AI Activity Owner", acceptedTerms: true,
+  }), 201);
+  const i = {
+    clientRequestId: randomUUID(), title: "Đà Lạt",
+    personIds: [owner.person.id], newMemberNames: ["Lan"],
+  };
+  const create = (input: typeof i, status: number) =>
+    call("/activities", "POST", owner.accessToken, input).then((r) => json(r, status));
+  const [activity, retry] = await Promise.all([create(i, 201), create(i, 201)]);
+  assert.equal(retry.id, activity.id);
+  const workspacePeople = await json(await call("/people", "GET", owner.accessToken), 200);
+  const people = workspacePeople.items.filter((person: { name: string }) => person.name === "Lan");
+  assert.equal(people.length, 1);
+  await create({ ...i, title: "Vũng Tàu" }, 409);
+
+  const path = `/activities/${activity.id}/receipts`;
+  const invoice = {
+    clientRequestId: randomUUID(), title: "Cà phê", amount: 185000,
+    payerId: people[0].id, participantIds: [owner.person.id, people[0].id],
+  };
+  const save = (input: typeof invoice, status: number) =>
+    call(path, "POST", owner.accessToken, input).then((r) => json(r, status));
+  const [receipt, repeatedReceipt] = await Promise.all([save(invoice, 201), save(invoice, 201)]);
+  assert.equal(repeatedReceipt.id, receipt.id);
+  await save({ ...invoice, amount: 185001 }, 409);
+  const list = await json(await call(path, "GET", owner.accessToken), 200);
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].amount, 185000);
+});
+
+test("assistant balance queries exclude activities from another workspace even with a known ID", async (t) => {
+  const owner = await json(await call("/auth/register", "POST", undefined, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(), displayName: "Owner", acceptedTerms: true,
+  }), 201);
+  const outsider = await json(await call("/auth/register", "POST", undefined, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(), displayName: "Outsider", acceptedTerms: true,
+  }), 201);
+  const member = await json(await call("/people", "POST", owner.accessToken, { displayName: "Private Passenger" }), 201);
+  const trip = await json(await call("/activities", "POST", owner.accessToken, {
+    title: "Private trip", personIds: [member.id], receipts: [{ title: "Lunch", amount: 40000 }],
+  }), 201);
+
+  const toolResults: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    const request = JSON.parse(String(init.body));
+    const result = request.input.find((item: { type?: string }) => item.type === "function_call_output");
+    if (!result) {
+      return Response.json({ output: [{ type: "function_call", name: "get_balances", call_id: "balances", arguments: JSON.stringify({
+        activityId: trip.id, scope: "unpaid", from: null, until: null,
+      }) }] });
+    }
+    toolResults.push(result.output);
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "Mình đã tra cứu." }] }] });
+  });
+
+  const query = (token?: string) => call("/ai/assistant/turn", "POST", token, {
+    sessionId: randomUUID(), turnId: randomUUID(), kind: "message", entryIntent: "assistant",
+    text: "Ai chưa thanh toán?", referencedActivityId: trip.id, timeZone: "Asia/Ho_Chi_Minh", history: [],
+  });
+  assert.equal((await query()).status, 401);
+  const permitted = await json(await query(owner.accessToken), 200);
+  assert.equal(permitted.focusId, trip.id);
+  assert.ok(permitted.cards.some(({ detail }: { detail: string }) => detail.includes("20.000")));
+  const denied = await json(await query(outsider.accessToken), 200);
+  assert.deepEqual(denied.cards, []);
+  assert.match(toolResults[0], /Private Passenger/);
+  assert.deepEqual(JSON.parse(toolResults[1]), { status: "unavailable" });
+});
+
+test("a reviewed split cannot overwrite changes made after the preview", async () => {
+  const { accessToken, person } = await json(await call("/auth/register", "POST", undefined, {
+    email: `${randomUUID()}@example.test`, password: randomUUID(), displayName: "Split Owner", acceptedTerms: true,
+  }), 201);
+  const member = await json(await call("/people", "POST", accessToken, { displayName: "Member" }), 201);
+  const activity = await json(await call("/activities", "POST", accessToken, {
+    title: "Split preview", personIds: [member.id],
+  }), 201);
+  const receipt = await json(await call(`/activities/${activity.id}/receipts`, "POST", accessToken, {
+    title: "Taxi", amount: 300000, payerId: person.id, participantIds: [person.id, member.id],
+  }), 201);
+  const before = await prisma.receipt.findUniqueOrThrow({ where: { id: receipt.id } });
+  const path = `/receipts/${receipt.id}`;
+  // Ensure a distinct revision even when both operations run in the same millisecond.
+  await prisma.receipt.update({ where: { id: receipt.id }, data: { amount: 350000, updatedAt: new Date(+before.updatedAt + 1) } });
+  await json(await call(path, "PATCH", accessToken, {
+    participantIds: [person.id], expectedUpdatedAt: before.updatedAt.toISOString(),
+  }), 409);
+
+  const current = await prisma.receipt.findUniqueOrThrow({ where: { id: receipt.id }, include: { participants: true } });
+  assert.equal(current.amount, 350000);
+  assert.equal(current.participants.length, 2);
+  await json(await call(path, "PATCH", accessToken, {
+    participantIds: [member.id], expectedUpdatedAt: current.updatedAt.toISOString(),
+  }), 200);
+  const updated = await prisma.receipt.findUniqueOrThrow({ where: { id: receipt.id }, include: { participants: true } });
+  assert.deepEqual(updated.participants.map(({ personId }) => personId), [member.id]);
 });

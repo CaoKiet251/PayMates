@@ -33,7 +33,7 @@ export async function integrationFetch(url: string, init: RequestInit): Promise<
   const result = await lambda.send(new InvokeCommand({
     FunctionName: functionName,
     Payload: Buffer.from(JSON.stringify(payload))
-  }));
+  }), { abortSignal: request.signal });
   if (result.FunctionError || !result.Payload?.length) throw new Error("Integration Lambda failed");
   const response: ProviderResponse = JSON.parse(Buffer.from(result.Payload).toString("utf8"));
   return new Response(response.body || null, { status: response.status });
@@ -55,7 +55,7 @@ export async function handler(request: ProviderRequest): Promise<ProviderRespons
     const headers = new Headers();
     if (request.contentType) headers.set("content-type", request.contentType);
     if (request.authorization) headers.set("authorization", request.authorization);
-    if (request.safetyIdentifier) headers.set("openai-safety-identifier", request.safetyIdentifier);
+    if (openai && request.safetyIdentifier) headers.set("OpenAI-Safety-Identifier", request.safetyIdentifier);
     const response = await fetch(url, {
       method: "POST",
       headers,

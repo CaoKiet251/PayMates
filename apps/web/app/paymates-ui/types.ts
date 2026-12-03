@@ -14,6 +14,7 @@ export interface MemberSettlement {
   initials: string;
   phone: string;
   role?: 'organizer' | 'member';
+  active?: boolean;
   advancePaid: number;
   shouldPay: number;
   netBalance: number; // positive = receives money, negative = owes money

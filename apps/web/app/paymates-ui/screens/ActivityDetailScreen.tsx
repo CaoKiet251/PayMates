@@ -11,6 +11,7 @@ interface ActivityDetailScreenProps {
   userName: string;
   activity: Activity;
   onNavigate: (screen: ScreenId) => void;
+  onOpenAgent: () => void;
   onLogout: () => void;
   onOpenInvoiceDetail: (invoiceId: string) => void;
   onOpenAddInvoice: () => void;
@@ -29,6 +30,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   userName,
   activity,
   onNavigate,
+  onOpenAgent,
   onLogout,
   onOpenInvoiceDetail,
   onOpenAddInvoice,
@@ -78,6 +80,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
       activeTab="activities"
       userName={userName}
       onNavigate={onNavigate}
+      onOpenAgent={onOpenAgent}
       onLogout={onLogout}
       onNotify={(msg) => onNotify(msg)}
       breadcrumb={

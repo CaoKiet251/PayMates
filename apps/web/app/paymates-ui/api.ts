@@ -1,8 +1,26 @@
+import type { AgentPatch, Intent } from "./agent/draft";
+
 export interface AuthCredentials {
   email: string;
   password: string;
   rememberMe?: boolean;
 }
+
+export type AssistantMessage = { role: "assistant" | "user"; text: string };
+export type AssistantCreation = { title: string; description?: string; startsAt?: string; personIds: string[]; newMemberNames: string[]; clientRequestId: string; continuation?: string };
+export type AssistantTurn = {
+  sessionId: string; turnId: string; kind: "message" | "greeting" | "created";
+  entryIntent: "assistant" | "create_activity"; timeZone: string; text?: string;
+  visibleActivityId?: string; referencedActivityId?: string; createdActivityId?: string;
+  history: AssistantMessage[];
+};
+export type AssistantCard = { label: string; detail?: string; activityId?: string; kind?: "choose" };
+export type AssistantAction = { activityId: string; label: string; detail: string; requestId: string } & (
+  | { kind: "receipt"; title: string; amount: number; payerId: string; participantIds: string[] }
+  | { kind: "split"; receiptId: string; participantIds: string[]; expectedUpdatedAt: string }
+  | { kind: "reminder"; memberId: string; text: string }
+);
+export type AssistantReply = { reply: string; cards: AssistantCard[]; focusId?: string | null; creation?: AssistantCreation; action?: AssistantAction };
 
 const API_PREFIX = `${process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? ""}/api/v1`;
 
@@ -35,6 +53,7 @@ async function request<T>(path: string, init: RequestInit = {}, allowRefresh = t
         window.localStorage.setItem("paymates_refresh_token", refreshed.refreshToken);
         return request<T>(path, init, false);
       } catch {
+        if (init.signal?.aborted) throw init.signal.reason;
         // Preserve the original 401 when the refresh session is also invalid.
       }
     }
@@ -69,37 +88,52 @@ export const paymatesApi = {
     return request<ApiGroup>("/groups", { method: "POST", body: JSON.stringify(input) });
   },
   activities() { return request<{ items: ApiActivity[] }>("/activities"); },
-  createActivity(input: { title: string; description?: string; groupId?: string; personIds: string[]; startsAt?: string; receipts?: unknown[]; clientRequestId?: string }) {
-    return request<{ id: string } & ApiActivity>("/activities", { method: "POST", body: JSON.stringify(input) });
+  createActivity(input: { title: string; description?: string; groupId?: string; personIds: string[]; newMemberNames?: string[]; startsAt?: string; receipts?: unknown[]; clientRequestId?: string }, signal?: AbortSignal) {
+    return request<{ id: string } & ApiActivity>("/activities", { method: "POST", body: JSON.stringify(input), signal });
   },
   updateActivity(id: string, input: Record<string, unknown>) {
     return request<{ id: string } & ApiActivity>(`/activities/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
-  activity(id: string) { return request<ApiActivityDetail>(`/activities/${id}`); },
+  activity(id: string, signal?: AbortSignal) { return request<ApiActivityDetail>(`/activities/${id}`, { signal }); },
   summary(id: string) { return request<ApiSummary>(`/activities/${id}/summary`); },
   createReceipt(activityId: string, input: Record<string, unknown>) {
     return request<ApiReceipt>(`/activities/${activityId}/receipts`, { method: "POST", body: JSON.stringify(input) });
   },
-  async transcribe(chunks: Blob[], recorderMimeType: string) {
+  async transcribe(chunks: Blob[], recorderMimeType: string, signal?: AbortSignal) {
     // Firefox can leave recorder.mimeType empty when it produces Ogg audio.
     const audio = new Blob(chunks, { type: chunks[0]?.type || recorderMimeType });
     checkUploadSize(audio, "Tệp ghi âm");
     const form = new FormData();
     form.append("audio", audio, "recording");
     form.append("language", "vi");
-    return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form });
+    return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form, signal });
   },
-  realtimeClientSecret() {
-    return request<{ clientSecret: string; expiresAt: number | null; model: string }>("/ai/realtime/client-secret", { method: "POST", body: "{}" });
+  assistantTurn(input: AssistantTurn, signal: AbortSignal) {
+    return request<AssistantReply>("/ai/assistant/turn", { method: "POST", body: JSON.stringify(input), signal });
+  },
+  agentTurn(input: {
+    intent: Intent; text: string;
+    context: {
+      people: string[]; activityTitle?: string;
+      draft: { title: string; amountVnd: number | null; payer?: string; participants: string[] };
+    };
+  }, signal: AbortSignal) {
+    return request<AgentPatch>("/ai/turn", { method: "POST", body: JSON.stringify(input), signal });
+  },
+  transcriptionSecret(signal: AbortSignal) {
+    return request<{ clientSecret: string }>("/ai/realtime/transcription-secret", { method: "POST", signal });
+  },
+  realtimeClientSecret(signal?: AbortSignal) {
+    return request<{ clientSecret: string; expiresAt: number | null; model: string }>("/ai/realtime/client-secret", { method: "POST", body: "{}", signal });
   },
   parseActivity(input: { prompt: string; groupId?: string; selectedMemberNames?: string[] }) {
     return request<ApiActivityDraft>("/ai/parse-activity", { method: "POST", body: JSON.stringify(input) });
   },
-  async ocrReceipt(image: File) {
+  async ocrReceipt(image: File, signal?: AbortSignal) {
     checkUploadSize(image, "Ảnh hóa đơn");
     const form = new FormData();
     form.append("image", image, image.name);
-    return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form });
+    return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form, signal });
   },
   parseReceiptText(transcript: string) {
     return request<ApiReceiptDraft>("/ai/parse-receipt-text", { method: "POST", body: JSON.stringify({ transcript }) });
@@ -121,6 +155,9 @@ export const paymatesApi = {
   },
   markMemberPaid(activityId: string, memberId: string) {
     return request<{ ok: true }>(`/activities/${activityId}/settlements/mark-paid`, { method: "POST", body: JSON.stringify({ memberId }) });
+  },
+  sendZaloReminder(input: { activityId: string; memberId: string; text: string }) {
+    return request<{ ok: true }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
   },
   createZaloGroupLinkCode(activityId: string) {
     return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST" });
