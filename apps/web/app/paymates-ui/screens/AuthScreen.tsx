@@ -96,8 +96,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, onNotify
       {/* Top Global Bar */}
       <header className="w-full bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between shadow-xs sticky top-0 z-30">
         <div className="flex items-center space-x-2.5 sm:space-x-3">
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#0d5f52] text-white flex items-center justify-center shadow-sm shrink-0">
-            <span className="material-symbols-outlined text-[20px]">account_balance_wallet</span>
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl overflow-hidden border border-teal-200 bg-teal-50 shadow-sm shrink-0">
+            <img src="/assets/agent/smile.jpg" alt="PayMates" className="h-full w-full object-cover" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -142,10 +142,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, onNotify
               <div>
                 <div className="flex items-center justify-between mb-5">
                   <div className="flex items-center space-x-2.5 bg-slate-900/40 backdrop-blur-md px-3 py-1.5 rounded-xl border border-teal-500/30 shadow-md">
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-teal-700/90 border border-teal-400/50 text-emerald-300 flex items-center justify-center shadow-sm">
-                      <span className="material-symbols-outlined text-[18px]">
-                        account_balance_wallet
-                      </span>
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden border border-teal-300/50 bg-teal-700/90 shadow-sm">
+                      <img src="/assets/agent/smile.jpg" alt="PayMates" className="h-full w-full object-cover" />
                     </div>
                     <span className="font-headline font-bold text-sm sm:text-base tracking-tight text-white">
                       PayMates

@@ -1,0 +1,1340 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayMates · Bản mẫu giao diện trợ lý</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      color: #182820;
+      background: #f1f1eb;
+      font-synthesis: none;
+      --ink: #192920;
+      --muted: #506158;
+      --line: #dde5dc;
+      --accent: #0e5f47;
+      --paper: #fffefa;
+      --soft: #e8f2e9;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #bf6b35; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    p, h1, h2, h3, h4 { margin: 0; }
+    .preview-header, .preview-body { width: min(1440px, 100%); margin-inline: auto; padding-inline: clamp(14px, 3vw, 44px); }
+    .preview-header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding-block: 24px 16px; }
+    .preview-header h1 { font-size: clamp(24px, 3vw, 34px); letter-spacing: -.055em; line-height: 1.1; }
+    .preview-header p { color: var(--muted); font-size: 13px; margin-top: 5px; }
+    .switcher { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .switcher button, .reset { border: 1px solid #d8dfd6; background: #fafaf6; color: var(--muted); border-radius: 9px; padding: 9px 12px; font-weight: 650; font-size: 13px; }
+    .switcher [aria-pressed="true"] { background: #154536; border-color: #154536; color: #fff; }
+    .reset { margin-left: 6px; background: transparent; }
+    .preview-body { padding-bottom: 22px; }
+    .app { overflow: hidden; border-radius: 18px; background: #f6f8f3; border: 1px solid #d4ded4; box-shadow: 0 18px 48px #23372b12; }
+    .app-bar { background: #fffefa; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 22px; min-height: 60px; }
+    .brand, .app-actions { display: flex; align-items: center; gap: 10px; }
+    .brand { font-size: 20px; font-weight: 780; letter-spacing: -.06em; }
+    .brand-mark { display: grid; place-items: center; border-radius: 9px; width: 31px; height: 31px; background: #124d39; color: #ecf9ec; font-size: 20px; }
+    .app-actions { color: var(--muted); font-size: 13px; }
+    .profile { border-radius: 50%; width: 32px; height: 32px; display: grid; place-items: center; background: #e8efe1; color: #264c31; font-weight: 750; }
+    .app-body { display: grid; grid-template-columns: 168px minmax(0, 1fr); min-height: 630px; }
+    .nav { padding: 24px 13px; background: #f2f5ee; border-right: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+    .nav div { padding: 9px 10px; border-radius: 8px; display: flex; align-items: center; gap: 8px; }
+    .nav strong { display: flex; gap: 9px; background: #dcece0; color: #174e39; padding: 10px; border-radius: 8px; margin-bottom: 4px; }
+    .workspace { padding: 26px clamp(12px, 2.5vw, 32px) 30px; min-width: 0; }
+    .workspace > h2, .board h2 { font-size: clamp(26px, 3vw, 39px); line-height: 1.1; letter-spacing: -.055em; margin-bottom: 10px; }
+    .workspace > p, .board > p { color: var(--muted); font-size: 14px; }
+    .surface { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(240px, 1fr); gap: 16px; margin-top: 21px; align-items: stretch; }
+    .conversation, .detail, .board-card { min-width: 0; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); }
+    .conversation { display: flex; flex-direction: column; min-height: 489px; }
+    .agent-head { display: flex; align-items: center; justify-content: space-between; gap: 9px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+    .agent-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .avatar { width: 37px; height: 37px; object-fit: cover; border-radius: 11px; background: #123c2d; }
+    .agent-head h3 { letter-spacing: -.025em; font-size: 15px; }
+    .presence { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .presence::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #38946f; }
+    .presence.off::before { background: #977362; }
+    .icon-button { display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); width: 34px; height: 34px; background: transparent; color: inherit; flex: none; }
+    .log { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 18px 16px; max-height: 365px; overflow-y: auto; scroll-padding: 12px; }
+    .message { font-size: 14px; line-height: 1.48; overflow-wrap: anywhere; }
+    .message.you { align-self: flex-end; max-width: 88%; border-radius: 14px 14px 4px 14px; background: #e9f0e7; padding: 9px 12px; }
+    .message.agent { align-self: flex-start; max-width: 100%; }
+    .receipt { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 12px; border: 1px solid #cce4d1; background: #edf8ee; animation: rise 180ms ease-out both; }
+    .receipt.pending { background: #faf2df; border-color: #edddb5; }
+    .receipt-mark { display: grid; place-items: center; flex: none; width: 25px; height: 25px; border-radius: 50%; background: #d5ebd8; color: var(--accent); font-weight: 750; }
+    .pending .receipt-mark { color: #735a2a; background: #f3e5c0; }
+    .receipt-main { min-width: 0; flex: 1; }
+    .receipt small { display: block; color: #2f664a; font-size: 11px; font-weight: 750; margin-bottom: 2px; }
+    .pending small { color: #735a2a; }
+    .receipt strong { display: block; font-size: 15px; letter-spacing: -.02em; }
+    .receipt p, .detail p { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+    .text-button { border: 0; background: transparent; color: var(--accent); font-weight: 700; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; padding: 5px 0; }
+    .receipt .text-button { margin-top: 4px; }
+    .composer { padding: 12px 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 7px; }
+    .composer-form { display: flex; align-items: stretch; gap: 7px; width: 100%; }
+    .composer input { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); padding: 9px; font-size: 13px; }
+    .primary { border-radius: 9px; border: 1px solid transparent; padding: 9px 12px; background: #175640; color: #fff; font-size: 13px; font-weight: 720; }
+    .quiet { border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--accent); padding: 7px 10px; font-weight: 700; font-size: 12px; text-align: left; }
+    .detail { padding: 16px; min-height: 240px; max-height: 540px; overflow: auto; }
+    .detail-top { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .detail h3 { font-size: 22px; letter-spacing: -.05em; margin-top: 9px; }
+    .detail-label { font-size: 12px; font-weight: 680; color: var(--muted); }
+    .detail-value { display: block; font-size: 27px; letter-spacing: -.05em; margin-top: 3px; }
+    .detail-rule { border: 0; border-top: 1px solid var(--line); margin: 17px 0; }
+    .people { display: grid; gap: 8px; margin-top: 9px; }
+    .person { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .person .profile { width: 26px; height: 26px; font-size: 11px; }
+    .person em { margin-left: auto; color: var(--muted); font-size: 11px; font-style: normal; }
+    .invoice-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; margin-top: 8px; }
+    .board, .voice-hero { display: none; }
+    .board-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 19px; }
+    .board-card { padding: 16px; }
+    .board-card h3 { font-size: 16px; }
+    .board-card p { margin-top: 8px; font-size: 13px; color: var(--muted); }
+    .board-card strong { display: block; margin-top: 12px; font-size: 21px; }
+    [data-layout="workspace"] .board { padding-block: 22px; }
+    .board .detail { margin-top: 15px; }
+    .caption { margin-top: 13px; color: #435c4e; font-size: 13px; line-height: 1.5; }
+
+    .app[data-layout="panel"] .app-body { grid-template-columns: minmax(0, 1fr) minmax(340px, 410px); }
+    [data-layout="panel"] .nav, [data-layout="panel"] .workspace > h2, [data-layout="panel"] .workspace > p { display: none; }
+    [data-layout="panel"] .board { display: block; padding: 26px clamp(12px, 2.6vw, 37px); }
+    [data-layout="panel"] .workspace { padding: 0; order: 1; border-left: 1px solid var(--line); }
+    [data-layout="panel"] .surface { display: block; height: 100%; margin: 0; }
+    [data-layout="panel"] .conversation { height: 100%; min-height: 630px; border: 0; border-radius: 0; }
+    [data-layout="panel"] .log { max-height: 440px; }
+
+    .app[data-layout="voice"] { --paper: #17382d; --ink: #f2f8ec; --muted: #c2d8ca; --accent: #d1f5db; --line: #416053; background: #122b23; color: var(--ink); border-color: #234636; }
+    [data-layout="voice"] .app-bar { background: #172e25; }
+    [data-layout="voice"] .app-body { display: block; }
+    [data-layout="voice"] .nav, [data-layout="voice"] .workspace > h2, [data-layout="voice"] .workspace > p { display: none; }
+    [data-layout="voice"] .workspace { padding: 18px 18px 22px; }
+    [data-layout="voice"] .voice-hero { display: grid; justify-items: center; gap: 7px; margin-bottom: 17px; }
+    .voice-hero h2 { font-size: 22px; letter-spacing: -.035em; }
+    .wave { display: flex; align-items: center; gap: 5px; height: 38px; }
+    .wave span { display: block; width: 5px; border-radius: 7px; background: #7ce1a6; height: var(--height); transform-origin: center; animation: wave 1.15s ease-in-out infinite alternate; animation-delay: var(--delay); }
+    .voice-hero.off .wave span { animation: none; height: 5px; background: #a1b2a3; }
+    [data-layout="voice"] .surface { margin: auto; width: min(840px, 100%); grid-template-columns: minmax(0, 1.7fr) minmax(225px, 1fr); }
+    [data-layout="voice"] .conversation { min-height: 440px; }
+    [data-layout="voice"] .log { max-height: 322px; }
+    [data-layout="voice"] .message.you, [data-layout="voice"] .receipt { background: #284d3d; border-color: #486f5a; }
+    [data-layout="voice"] .receipt.pending { background: #3b4832; border-color: #68704a; }
+    [data-layout="voice"] .finance-sheet-result { background: #284d3d; border-color: #486f5a; }
+    [data-layout="voice"] .finance-sheet-result.pending { background: #3b4832; border-color: #68704a; }
+    [data-layout="voice"] .receipt small { color: #c7eeda; }
+    [data-layout="voice"] .receipt-mark { color: #174a38; }
+    [data-layout="voice"] .quiet { color: #e4faeb; }
+    [data-layout="voice"] .composer input { color: var(--ink); background: #102e23; }
+    [data-layout="voice"] .composer input::placeholder { color: #b4cbbd; }
+    [data-layout="voice"] .primary { background: #d3f0d5; color: #163b29; }
+
+    @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes wave { from { transform: scaleY(.54); } to { transform: scaleY(1); } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+    .comparison { display: grid; grid-template-columns: 390px minmax(0, 1fr); gap: 22px; align-items: start; }
+    .comparison section { min-width: 0; }
+    .preview-label { font-size: 13px; font-weight: 750; color: #354d3e; margin: 0 0 8px 2px; }
+    .desktop-scroll { overflow-x: auto; border-radius: 18px; }
+    .desktop-scroll .app { min-width: 740px; }
+    .preview-desktop .app-body { grid-template-columns: 126px minmax(0, 1fr); }
+    .preview-desktop .nav { padding-inline: 6px; white-space: nowrap; }
+    .preview-desktop .workspace { padding: 21px 16px 24px; }
+    .preview-desktop .surface { gap: 12px; grid-template-columns: minmax(0, 1.6fr) minmax(210px, 1fr); }
+    .preview-desktop .board { padding-inline: 16px; }
+    .preview-desktop .app[data-layout="panel"] .app-body { grid-template-columns: minmax(0, 1fr) minmax(310px, 37%); }
+    .preview-desktop .app[data-layout="panel"] .workspace { padding: 0; }
+    .preview-desktop .app[data-layout="voice"] .surface { width: min(840px, 100%); }
+    .preview-desktop .app-body { min-height: 654px; }
+    .preview-desktop [data-layout="panel"] .conversation { min-height: 654px; }
+
+    .finance-phone { position: relative; height: min(715px, 86dvh); min-height: 460px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d4ded4; border-radius: 20px; background: #f8f9f4; box-shadow: 0 14px 38px #24392c16; }
+    .finance-phone .app-bar { min-height: 51px; padding: 9px 15px; flex: none; }
+    .finance-main { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 17px 14px; }
+    .finance-main h2 { font-size: 24px; line-height: 1.2; letter-spacing: -.045em; margin-bottom: 12px; }
+    .finance-kicker { color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+    .finance-summary { padding: 16px; border-radius: 16px; background: radial-gradient(ellipse at 96% 100%, #326c55, transparent 65%), #174434; color: #f7fff7; }
+    .finance-summary p { font-size: 13px; color: #d4e9da; }
+    .finance-summary strong { display: block; margin-top: 4px; font-size: 33px; line-height: 1; letter-spacing: -.06em; font-variant-numeric: tabular-nums; }
+    .finance-summary-bottom { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+    .finance-summary button { border: 1px solid #719a84; border-radius: 8px; padding: 8px; min-height: 44px; background: #f2faf3; color: #173e2e; font-size: 12px; font-weight: 720; white-space: nowrap; }
+    .finance-title { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 6px; gap: 10px; }
+    .finance-title h3 { font-size: 16px; letter-spacing: -.025em; }
+    .finance-title button { min-height: 44px; }
+    .finance-list { border: 1px solid var(--line); border-radius: 13px; background: var(--paper); overflow: hidden; }
+    .finance-row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 64px; border: 0; padding: 9px; text-align: left; background: none; color: var(--ink); }
+    .finance-row + .finance-row { border-top: 1px solid var(--line); }
+    .finance-row:hover { background: #f2f7ef; }
+    .finance-row strong { display: block; font-size: 13px; }
+    .finance-row small, .finance-detail p { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 3px; }
+    .finance-row > span:nth-child(2) { flex: 1; min-width: 0; }
+    .finance-row .money { font-size: 12px; font-weight: 750; white-space: nowrap; }
+    .finance-icon { display: grid; flex: none; place-items: center; width: 33px; height: 33px; border-radius: 10px; background: #e6eee2; color: #245b43; font-size: 18px; }
+    .finance-icon.warm { background: #f5ead9; color: #795229; }
+    .finance-update { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 10px; padding: 5px 9px; border: 1px solid #d4e4d4; border-radius: 10px; background: #edf6eb; color: #285641; font-size: 12px; }
+    .finance-update button { min-height: 36px; white-space: nowrap; }
+    .finance-tabs { display: grid; flex: none; grid-template-columns: 1fr 1fr 1.15fr; gap: 4px; min-height: 66px; padding: 7px 9px; border-top: 1px solid var(--line); background: var(--paper); }
+    .finance-tabs button { min-height: 48px; border: 0; border-radius: 10px; display: grid; align-content: center; justify-items: center; gap: 3px; background: none; color: var(--muted); font-size: 11px; font-weight: 720; }
+    .finance-tabs button > span { font-size: 19px; line-height: 1; }
+    .finance-tabs button[aria-current="page"] { background: #eaf2e7; color: #174d37; }
+    .finance-tabs [data-mobile="agent"] { background: #164b37; color: #fff; }
+    .finance-tabs [data-mobile="agent"][aria-expanded="true"] { background: #dcefe1; color: #174d37; }
+    .finance-detail { border: 1px solid var(--line); border-radius: 13px; background: var(--paper); padding: 14px; }
+    .finance-detail strong { display: block; font-size: 26px; letter-spacing: -.04em; }
+    .finance-detail .quiet { margin-top: 12px; min-height: 44px; width: 100%; }
+    .finance-main .back { margin: -5px 0 9px; min-height: 44px; }
+
+    .finance-sheet { position: absolute; z-index: 2; inset: auto 7px 73px; max-height: calc(100% - 130px); overflow-y: auto; overscroll-behavior: contain; border: 1px solid #b9d2c3; border-radius: 16px; padding: 11px; background: #fffefa; box-shadow: 0 3px 28px #172b2540; animation: rise 180ms ease-out both; }
+    .finance-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .finance-sheet-head h3 { font-size: 15px; }
+    .finance-sheet-head button { min-height: 44px; }
+    .finance-sheet-head .avatar { width: 32px; height: 32px; border-radius: 8px; }
+    .finance-sheet-context { padding: 0 0 8px 42px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .finance-sheet-message { margin: 6px 0; color: var(--ink); font-size: 13px; line-height: 1.4; }
+    .finance-sheet-result { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; margin: 4px 0; padding: 7px 9px; border: 1px solid #cee3d1; border-radius: 9px; background: #eef7ee; font-size: 12px; line-height: 1.4; }
+    .finance-sheet-result.pending { background: #faf2df; border-color: #edddb5; }
+    .finance-sheet-result strong, .finance-sheet-result span { display: block; }
+    .finance-sheet-result button { min-height: 44px; }
+    .finance-sheet-suggestion { margin-top: 5px; min-height: 42px; }
+    .finance-sheet-controls { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+    .finance-sheet-controls button, .finance-sheet .composer-form input, .finance-sheet .composer-form button { min-height: 44px; }
+    .finance-sheet .composer-form { margin-top: 8px; }
+    .finance-sheet .composer-form input { font-size: 16px; }
+    .finance-history { font-size: 12px; margin-top: 7px; color: var(--muted); }
+    .finance-history summary { cursor: pointer; padding: 8px 0; color: var(--accent); }
+    .finance-history p + p { margin-top: 5px; }
+    .finance-history [data-mobile-history] { max-height: 104px; overflow: auto; }
+
+    .nav button { display: block; min-height: 44px; width: 100%; text-align: left; padding-inline: 8px; border: none; background: none; color: inherit; border-radius: 8px; }
+    .nav button[aria-pressed="true"] { color: #174e39; background: #dcece0; font-weight: 700; }
+    .surface:has(.detail[hidden]) { grid-template-columns: 1fr; }
+    .voice-tools { display: grid; gap: 8px; width: 100%; }
+    .voice-tools small { color: var(--muted); font-size: 11px; }
+    .samples-toggle { justify-self: start; min-height: 44px; padding: 0; background: none; border: 0; color: var(--accent); font-weight: 650; font-size: 12px; }
+    .manual-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+    .manual-heading h2 { margin:0; }
+    [data-manual], [data-open-activities] { min-height:44px; }
+    [data-layout="workspace"] [data-open-activities] { display:none; }
+    .empty-list { padding:14px; color:var(--muted); font-size:13px; }
+    .manual-dialog { color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:16px; padding:20px; width:min(400px,calc(100vw - 24px)); max-height:85dvh; box-shadow:0 16px 48px #17322633; }
+    .manual-dialog { margin-inline:0; right:auto; transform:translateX(-50%); }
+    .save-notice:not(:empty) { padding:8px 14px; background:#e1f2e8; color:#154632; font-size:13px; overflow-wrap:anywhere; }
+    .manual-dialog::backdrop { background:#20392a48; }
+    .manual-dialog form, .manual-dialog label { display:grid; gap:7px; }
+    .manual-dialog form { gap:14px; }
+    .manual-dialog label,.manual-dialog legend { font-size:13px; font-weight:650; }
+    .manual-dialog input:not([type="checkbox"]), .manual-dialog select { width:100%; min-height:44px; padding:8px; border-radius:8px; border:1px solid #a4b7a8; font:inherit; font-size:16px; color:inherit; background:white; }
+    .manual-dialog fieldset { margin:0; padding:8px; border:1px solid var(--line); border-radius:8px; }
+    .manual-dialog .participant { display:inline-flex; min-height:44px; align-items:center; margin-right:9px; }
+    .manual-dialog footer { display:flex; justify-content:flex-end; gap:8px; }
+    .manual-dialog footer button { min-height:44px; }
+    .finance-main, .detail, .board-card, .manual-dialog { overflow-wrap:anywhere; }
+    .invoice-dialog { padding:0; }
+    .settlement-dialog { margin:auto; inset:0; transform:none; }
+    .settlement-dialog p { margin-block:8px; }
+    .invoice-dialog form { padding:16px; }
+    .invoice-dialog-head { display:flex; justify-content:space-between; align-items:start; gap:10px; }
+    .invoice-dialog-head p { margin-top:4px; color:var(--muted); font-size:13px; }
+    .invoice-sources,.invoice-item-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .invoice-source { min-height:99px; display:grid; justify-items:start; align-content:start; gap:5px; border:1px solid var(--line); border-radius:12px; padding:9px; background:white; color:var(--ink); text-align:left; font-size:13px; }
+    .invoice-source span { display:grid; place-items:center; width:27px; height:27px; background:var(--soft); color:var(--accent); border-radius:7px; }
+    .invoice-source small { color:var(--muted); }
+    .invoice-source[aria-pressed="true"],[data-split][aria-pressed="true"] { background:var(--soft); border-color:#719b80; }
+    .invoice-import,.invoice-custom { padding:11px; background:#edf5ed; border-radius:10px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .invoice-import label,.invoice-custom label { width:100%; }
+    .invoice-edit-items { display:grid; gap:8px; }
+    .invoice-people { display:flex; align-items:center; gap:2px; margin-top:4px; flex-wrap:wrap; }
+    .invoice-people > span { margin-right:8px; color:var(--muted); font-size:12px; }
+    .invoice-tools { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+    .invoice-tools button,.invoice-import button { min-height:44px; }
+    .invoice-status { color:var(--muted); font-size:13px; }
+    .invoice-status:empty { display:none; }
+    .manual-dialog .invoice-footer {
+      position:sticky; bottom:-16px; z-index:1;
+      justify-content:space-between; align-items:center; flex-wrap:wrap;
+      margin:0 -16px -16px; padding:10px 16px 14px; background:var(--paper); border-top:1px solid var(--line);
+    }
+    .invoice-dialog input,.invoice-dialog select,.invoice-dialog textarea { font-weight:450; }
+    .invoice-dialog input[type="checkbox"] { accent-color:var(--accent); }
+    .invoice-photo { width:100%; max-height:180px; object-fit:contain; background:#f5f8f3; border-radius:10px; }
+    .qr-preview { max-height:126px; }
+    .manual-dialog textarea { font:inherit; font-size:16px; color:inherit; background:white; border:1px solid #a4b7a8; border-radius:8px; padding:8px; width:100%; }
+    .receipt-rows { margin-block:8px; }
+    .receipt-action { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .receipt-action button { min-height:44px; }
+    .sample-list { display: flex; gap: 6px; flex-wrap: wrap; }
+    .sample-list button { min-height: 44px; padding: 6px 10px; border-radius: 12px; }
+    .finance-sheet { padding: 14px; }
+    .voice-stage { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; padding: 7px 10px; border-radius: 10px; background: #edf5ed; color: #215741; }
+    .voice-stage .finance-sheet-context { padding: 0; color: inherit; font-size: 12px; }
+    .audio-bars { display: flex; align-items: center; gap: 2px; height: 20px; }
+    .audio-bars i { width: 3px; height: 6px; border-radius: 3px; background: currentColor; }
+    .audio-bars i:nth-child(2n) { height: 13px; animation-delay: -.35s; }
+    .audio-bars i:nth-child(3) { height: 18px; animation-delay: -.15s; }
+    [data-phase="listening"] .audio-bars i, [data-phase="speaking"] .audio-bars i { animation: wave .75s ease-in-out infinite alternate; }
+    .finance-sheet .finance-sheet-result { margin-bottom: 12px; animation: rise .18s ease-out; }
+    .voice-line { margin: 4px 0 12px; font-size: 16px; font-weight: 600; line-height: 1.45; }
+    .end-session { min-height: 44px; border: 0; background: none; color: #83483c; font-size: 12px; cursor: pointer; }
+    .finance-history summary { min-height: 44px; display: list-item; align-content: center; }
+    .finance-sheet-head { padding-bottom: 4px; }
+    .finance-sheet-head .avatar { border-radius: 50%; }
+    .finance-tabs [data-mobile="agent"] { font-size: 12px; }
+    .finance-phone:has(.finance-sheet:not([hidden])) .finance-tabs [data-mobile="agent"] { color: #154537; }
+    .receipt-entry { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+    .receipt-entry:last-child { border: 0; }
+    .voice-tools, .composer > div { width: 100%; }
+    @media (max-width: 1120px) {
+      .comparison { grid-template-columns: minmax(0, 1fr); }
+      .preview-mobile { width: min(390px, 100%); }
+    }
+    @media (max-width: 450px) {
+      .preview-header { padding-top: 17px; }
+      .switcher button, .reset { font-size: 12px; padding-inline: 8px; }
+      .finance-phone { height: min(715px, 85dvh); }
+    }
+  </style>
+</head>
+<body>
+  <header class="preview-header">
+    <div><h1>Giao diện trợ lý PayMates</h1><p>Dữ liệu mẫu · Mở Trợ lý để nói hoặc chạm một câu mẫu để thử.</p></div>
+    <nav class="switcher" aria-label="Phương án desktop">
+      <button type="button" data-layout-option="workspace" aria-pressed="true">Bàn làm việc</button>
+      <button type="button" data-layout-option="panel" aria-pressed="false">Trợ lý bên cạnh</button>
+      <button type="button" data-layout-option="voice" aria-pressed="false">Tập trung giọng nói</button>
+      <button type="button" class="reset" data-action="reset">Thử lại từ đầu</button>
+    </nav>
+  </header>
+  <main class="preview-body">
+    <div class="comparison">
+      <section class="preview-mobile" aria-labelledby="mobile-title">
+        <h2 class="preview-label" id="mobile-title">Mobile · Tổng quan tài chính</h2>
+        <div data-mount="mobile"></div>
+      </section>
+      <section class="preview-desktop" aria-labelledby="desktop-title">
+        <h2 class="preview-label" id="desktop-title">Desktop</h2>
+        <div class="desktop-scroll" data-mount="desktop" tabindex="0"></div>
+      </section>
+    </div>
+    <p class="caption" id="caption"></p>
+  </main>
+  <dialog class="manual-dialog" aria-labelledby="manual-title"><form></form></dialog>
+  <dialog class="settlement-dialog manual-dialog" aria-labelledby="settlement-title"></dialog>
+  <template id="mobile-template">
+    <section class="finance-phone" aria-label="PayMates mobile">
+      <header class="app-bar">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span> PayMates</div>
+        <span class="profile" aria-label="Phúc">P</span>
+      </header>
+      <div class="save-notice" data-notice role="status"></div>
+      <div class="finance-main" tabindex="-1" data-mobile-ui="screen"></div>
+      <section class="finance-sheet" aria-label="Trợ lý PayMates" data-mobile-ui="sheet" id="mobile-agent-sheet" hidden>
+        <header class="finance-sheet-head">
+          <div class="agent-info">
+            <img class="avatar" src="../apps/web/public/assets/agent/listening.jpg" alt="">
+            <div><h3>Trợ lý PayMates</h3><p class="presence" data-mobile-ui="presence" role="status"></p></div>
+          </div>
+          <button type="button" class="quiet" data-mobile="hide-agent">Thu gọn</button>
+        </header>
+        <div class="voice-stage">
+          <div class="audio-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+          <p class="finance-sheet-context" data-mobile-ui="context"></p>
+        </div>
+        <div data-mobile-ui="turn"></div>
+        <details class="finance-history">
+          <summary>Xem hội thoại</summary>
+          <div data-mobile-history></div>
+        </details>
+        <button type="button" class="end-session" data-session="end">Kết thúc phiên</button>
+      </section>
+      <nav class="finance-tabs" aria-label="Điều hướng mobile">
+        <button type="button" data-mobile="overview" aria-current="page"><span aria-hidden="true">▦</span>Tổng quan</button>
+        <button type="button" data-mobile="activities"><span aria-hidden="true">▤</span>Hoạt động</button>
+        <button type="button" data-mobile="agent" aria-controls="mobile-agent-sheet" aria-expanded="false"><span aria-hidden="true">✦</span>Trợ lý</button>
+      </nav>
+    </section>
+  </template>
+
+  <template id="app-template">
+    <section class="app" data-ui="app" data-layout="workspace" aria-label="Bản mẫu PayMates">
+      <header class="app-bar">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">✦</span> PayMates</div>
+        <div class="app-actions"><button class="quiet" data-open-activities>Hoạt động</button><button class="primary" data-manual="activity">+ Tạo hoạt động</button><span class="profile" aria-label="Phúc">P</span></div>
+      </header>
+      <div class="save-notice" data-notice role="status"></div>
+      <div class="app-body">
+        <div class="nav" aria-label="Điều hướng desktop">
+          <button type="button" data-page="agent">✦ Trợ lý</button>
+          <button type="button" data-page="activities">▤ Hoạt động</button>
+          <button type="button" data-page="members">◎ Thành viên</button>
+        </div>
+        <section class="workspace">
+          <h2>Trợ lý</h2>
+          <p>Tạo chuyến, thêm chi phí và xem công nợ trong cùng cuộc trò chuyện.</p>
+          <div class="voice-hero" data-ui="voice-hero">
+            <div class="wave" aria-hidden="true">
+              <span style="--height:12px;--delay:-.4s"></span><span style="--height:22px;--delay:-.1s"></span><span style="--height:33px;--delay:-.6s"></span>
+              <span style="--height:38px;--delay:-.25s"></span><span style="--height:25px;--delay:-.8s"></span><span style="--height:16px;--delay:-.2s"></span>
+            </div>
+            <h2 data-ui="voice-title">Mình đang nghe</h2>
+          </div>
+          <div class="surface" data-ui="surface">
+            <section class="conversation" aria-label="Trợ lý">
+              <header class="agent-head">
+                <div class="agent-info">
+                  <img class="avatar" src="../apps/web/public/assets/agent/listening.jpg" alt="">
+                  <div><h3>Trợ lý PayMates</h3><div class="presence" data-ui="mic-status" role="status">Đang nghe</div></div>
+                </div>
+                <button type="button" class="quiet" data-ui="session-button" data-session="start">Nói với PayMates</button>
+              </header>
+              <div class="log" data-ui="log" role="log" aria-label="Hội thoại"></div>
+              <div class="composer">
+                <div data-ui="voice-tools"></div>
+              </div>
+            </section>
+          </div>
+        </section>
+        <section class="board" aria-label="Tổng quan hoạt động">
+          <h2>Hoạt động</h2><p>Chào Phúc, đây là những chuyến bạn đang theo dõi.</p>
+          <div class="board-cards" data-ui="board-cards"></div>
+        </section>
+      </div>
+    </section>
+  </template>
+
+  <script>
+    const createText = "Tạo chuyến đi Nha Trang với tôi, Lâm và Kiệt.";
+    const taxiText = "Lâm trả 300 nghìn tiền taxi, chia đều cho cả ba.";
+    const messages = {
+      workspace: "Bàn làm việc giữ hội thoại ở trung tâm. Chi tiết mở bên cạnh để bạn vừa xem vừa nói.",
+      panel: "Trợ lý bên cạnh giữ toàn cảnh hoạt động khi bạn đang kiểm tra nhiều chuyến.",
+      voice: "Tập trung giọng nói làm nổi bật trạng thái mic. Kết quả vẫn có thẻ riêng để tra lại."
+    };
+    let layout = "workspace";
+    let step = "empty";
+    let fare = 300000;
+    let detailOpen = false;
+    let scope = "all";
+    let session = false;
+    let phase = "idle";
+    let audioIssue = "";
+    let showSamples = null;
+    let capture;
+    let timer;
+    let serial = 0;
+    let receipt = "";
+    let transcript = [];
+    const money = value => value.toLocaleString("vi-VN") + " ₫";
+    const trips = new Map();
+    const bills = [];
+    let nextId = 1;
+    function resetLedger() {
+      trips.clear();
+      trips.set("da-lat", {title:"Cuối tuần Đà Lạt", people:["Phúc","Mai","An","Linh"], status:"Chờ quyết toán"});
+      bills.splice(0, bills.length, {id:"lodging", trip:"da-lat", title:"Lưu trú", amount:1280000, payer:"Mai", people:trips.get("da-lat").people});
+    }
+    resetLedger();
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[c]);
+    }
+    function invoices(id) { return bills.filter(b => b.trip === id); }
+    function approvedBills(id) { return invoices(id).filter(bill => !bill.draft); }
+    function total(id) { return approvedBills(id).reduce((sum,b) => sum + b.amount, 0); }
+    function portion(bill, person) {
+      return billItems(bill).reduce((sum,item) => {
+        const i = item.people.indexOf(person);
+        return i < 0 ? sum : sum + Math.floor(item.amount / item.people.length) + Number(i < item.amount % item.people.length);
+      }, 0);
+    }
+    function due(id) {
+      return Math.max(0, approvedBills(id).reduce((sum,b) => sum + portion(b,"Phúc") - (b.payer === "Phúc" ? b.amount : 0), 0));
+    }
+    function newTrip(title, people, id = "trip-" + nextId++) {
+      trips.set(id, {title, people, status:"Đang diễn ra"});
+      return id;
+    }
+    function billButton(id) {
+      return `<button type="button" class="primary" data-manual="invoice" data-for="${id}">+ Thêm hóa đơn</button>`;
+    }
+    function invoiceDetail(b) {
+      return `<div class="finance-detail">
+        <p>${b.merchant ? esc(b.merchant) + " · " : ""}${esc(b.payer)} đã trả</p><strong>${money(b.amount)}</strong>
+        ${b.draft ? '<p>Cần làm rõ · Hóa đơn nháp</p>' : ""}
+        <div class="receipt-action"><button type="button" class="quiet" data-manual="invoice" data-for="${b.trip}" data-edit-bill="${b.id}">${b.draft ? "Làm rõ hóa đơn" : "Chỉnh cách chia"}</button>
+          <button type="button" class="text-button" data-download-bill="${b.id}">Tải chứng từ</button></div>
+        <hr class="detail-rule"><h3>Món &amp; Nghĩa vụ</h3>
+        <div class="receipt-rows">${billItems(b).map(item => `<div class="receipt-entry"><span>${esc(item.name)}<br><small>${esc(item.people.join(", "))}</small></span><b>${money(item.amount)}</b></div>`).join("")}</div>
+        <h3>Phần của từng người</h3>
+        ${b.people.map(name => `<div class="receipt-entry"><span>${esc(name)}${name === "Phúc" ? " (bạn)" : ""}</span><b>${money(portion(b,name))}</b></div>`).join("")}
+        ${b.photo ? `<details class="finance-history"><summary>Ảnh chứng từ</summary><img class="invoice-photo" src="${esc(b.photo)}" alt="Chứng từ hóa đơn"></details>` : ""}
+      </div>`;
+    }
+    function settlementButton(id) {
+      return `<button class="quiet" type="button" data-settlement="${id}">Đối soát &amp; Thu tiền</button>`;
+    }
+    function share(index = 0) {
+      return Math.floor(fare / 3) + Number(index < fare % 3);
+    }
+    function contextLabel() {
+      return trips.get(scope)?.title || "Tất cả hoạt động";
+    }
+    function phaseLabel() {
+      if (!session) return "Sẵn sàng";
+      if (phase === "speaking") return "Đang trả lời";
+      if (phase === "thinking") return "Đang xử lý";
+      if (phase === "connecting") return "Đang mở mic";
+      if (phase === "demo") return "Dùng câu mẫu";
+      return "Đang nghe";
+    }
+    function latestReply() {
+      return transcript.filter(line => line.who === "PayMates").at(-1)?.text || "";
+    }
+    function renderLog(container) {
+      const fragment = document.createDocumentFragment();
+      for (const {who, text} of transcript) {
+        const line = document.createElement("p");
+        line.className = "message " + (who === "Bạn" ? "you" : "agent");
+        line.textContent = who + " · " + text;
+        fragment.append(line);
+      }
+      container.replaceChildren(fragment);
+    }
+
+    // Keep a single audio turn across both previews. Late browser events belong to the old turn.
+    function interrupt() {
+      serial++;
+      clearTimeout(timer);
+      if (capture) {
+        const old = capture;
+        capture = null;
+        old.abort();
+      }
+      window.speechSynthesis?.cancel();
+    }
+    function listen(token) {
+      if (token !== serial || !session) return;
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Recognition || audioIssue) {
+        audioIssue ||= "Trình duyệt này chưa hỗ trợ nhận giọng nói.";
+        phase = "demo";
+        renderBoth();
+        return;
+      }
+      const rec = new Recognition();
+      capture = rec;
+      rec.lang = "vi-VN";
+      rec.continuous = false;
+      rec.onstart = () => {
+        if (capture !== rec) return;
+        phase = "listening";
+        renderBoth();
+      };
+      rec.onresult = event => {
+        if (capture !== rec) return;
+        const text = event.results[event.resultIndex][0].transcript.trim();
+        if (text) submitSpeech(text);
+      };
+      rec.onerror = event => {
+        if (capture !== rec || event.error === "no-speech") return;
+        audioIssue = ["not-allowed", "service-not-allowed"].includes(event.error)
+          ? "Chưa có quyền dùng mic." : "Chưa kết nối được giọng nói.";
+      };
+      rec.onend = () => {
+        if (capture !== rec) return;
+        capture = null;
+        timer = setTimeout(() => listen(token), 220);
+      };
+      phase = "connecting";
+      try { rec.start(); } catch {
+        capture = null;
+        audioIssue = "Chưa mở được mic.";
+        phase = "demo";
+      }
+      renderBoth();
+    }
+    function reply(text) {
+      interrupt();
+      const token = serial;
+      transcript.push({who:"PayMates", text});
+      phase = "speaking";
+      renderBoth({follow:true});
+      const synth = window.speechSynthesis;
+      const voices = synth?.getVoices() || [];
+      const voice = voices.find(v => /^vi\b/i.test(v.lang));
+      function done() {
+        if (serial !== token || phase !== "speaking") return;
+        clearTimeout(timer);
+        listen(token);
+      }
+      if (synth && (voice || !voices.length)) {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "vi-VN";
+        if (voice) utterance.voice = voice;
+        utterance.onend = utterance.onerror = done;
+        timer = setTimeout(() => {
+          if (serial === token) { synth.cancel(); done(); }
+        }, Math.max(8000, text.length * 180));
+        synth.speak(utterance);
+      } else {
+        // Devices without Vietnamese synthesis display the reply and proceed to input.
+        timer = setTimeout(done, 500);
+      }
+    }
+    function stopSession() {
+      interrupt();
+      session = false;
+      phase = "idle";
+      audioIssue = "";
+      showSamples = null;
+    }
+    function startSession(context) {
+      if (!session) { transcript = []; receipt = ""; audioIssue = ""; }
+      scope = context;
+      session = true;
+      const greeting = scope === "da-lat" ? "Chào Phúc, chuyến Đà Lạt đang chờ quyết toán. Bạn muốn xem khoản nào?"
+        : trips.has(scope) ? "Mình đang xem " + contextLabel() + " cùng bạn. Bạn cần gì?"
+        : "Chào Phúc! Bạn muốn xem công nợ hay ghi lại một chuyến đi?";
+      reply(step === "review" && ["all", "nha-trang"].includes(scope) ? "Bạn còn hóa đơn taxi đang chờ duyệt. Mình có thể sửa hoặc lưu cho bạn." : greeting);
+    }
+    const samples = {
+      create: ["Tạo chuyến Nha Trang", createText],
+      taxi: ["Thêm tiền taxi", taxiText],
+      change: ["Sửa thành 240 nghìn", "Sửa tiền taxi thành 240 nghìn."],
+      approve: ["Lưu hóa đơn", "Đúng rồi, lưu hóa đơn đi."],
+      cancel: ["Bỏ hóa đơn", "Bỏ bản nháp taxi này."],
+      debt: ["Tôi còn phải trả bao nhiêu?", "Tôi còn phải trả bao nhiêu?"],
+      members: ["Ai tham gia chuyến này?", "Ai tham gia chuyến này?"]
+    };
+    function voiceTools() {
+      if (!session) return "";
+      const actions = [];
+      if (["all", "nha-trang"].includes(scope)) {
+        if (step === "review") actions.push("approve", "change", "cancel");
+        else if (step !== "saved") actions.push(step === "empty" ? "create" : "taxi");
+      }
+      if (step !== "review" || !["all", "nha-trang"].includes(scope)) {
+        actions.push("debt");
+        if (scope !== "all") actions.push("members");
+      }
+      const expanded = showSamples ?? Boolean(audioIssue);
+      return `<div class="voice-tools">${audioIssue ? `<small>${audioIssue}</small>` : ""}
+        <button type="button" class="samples-toggle" data-show-samples aria-expanded="${expanded}">${expanded ? "Ẩn câu nói mẫu" : "Thử bằng câu nói mẫu"}</button>
+        <div class="sample-list" ${expanded ? "" : "hidden"}>${actions.map(key => `<button type="button" class="quiet" data-sample="${key}">${samples[key][0]}</button>`).join("")}</div></div>`;
+    }
+    function resultCard() {
+      if (!["all", "nha-trang"].includes(scope)) return "";
+      const review = step === "review";
+      if (!review && (!receipt || step === "empty")) return "";
+      const bill = review || receipt === "invoice";
+      return `<article class="finance-sheet-result ${review ? "pending" : ""}">
+        <div><strong>${review ? "Chờ duyệt" : "✓ Đã lưu"} · ${bill ? "Taxi" : "Chuyến Nha Trang"}</strong>
+        <span>${bill ? money(fare) + " · Lâm trả · Bạn chịu " + money(share()) : "Phúc, Lâm và Kiệt"}</span></div>
+        ${review ? "" : `<button type="button" class="text-button" data-mobile="${bill ? "invoice" : "trip"}" data-trip="nha-trang">${bill ? "Xem hóa đơn" : "Xem hoạt động"}</button>`}</article>`;
+    }
+    function respond(raw) {
+      const text = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll("đ","d");
+      const trip = text.includes("da lat") ? "da-lat" : text.includes("nha trang") ? "nha-trang" : scope;
+      if (/phai tra|con no|cong no|toi no/.test(text)) {
+        const ids = trip === "all" ? [...trips.keys()] : [trip];
+        const owed = ids.reduce((sum,id) => sum + due(id), 0);
+        const onlyBill = ids.flatMap(approvedBills).filter(b => b.payer !== "Phúc" && portion(b,"Phúc") > 0);
+        return owed ? "Bạn cần trả " + money(owed) + (onlyBill.length === 1 ? " cho " + onlyBill[0].payer : "") + "."
+          : "Bạn chưa có khoản nào cần trả.";
+      }
+      if (/tham gia|thanh vien/.test(text)) {
+        if (trip === "da-lat") return "Chuyến Đà Lạt có bạn, Mai, An và Linh.";
+        if (trips.has(trip)) return trips.get(trip).title + " có " + trips.get(trip).people.join(", ") + ".";
+        return "Bạn muốn xem thành viên chuyến nào?";
+      }
+      if (/tao|di nha trang/.test(text) && text.includes("nha trang")) {
+        if (step !== "empty") return "Chuyến Nha Trang của bạn đã có trong Hoạt động.";
+        newTrip("Chuyến đi Nha Trang", ["Phúc","Lâm","Kiệt"], "nha-trang");
+        step = "created";
+        scope = "nha-trang";
+        receipt = "trip";
+        detailOpen = true;
+        desktop.showNewTrip();
+        return "Mình đã tạo chuyến Nha Trang cho bạn, Lâm và Kiệt. Bạn muốn ghi khoản chi nào cho chuyến này?";
+      }
+      if (["all", "nha-trang"].includes(trip) && step === "review" && /\b(bo|huy)\b|khong luu/.test(text)) {
+        step = "created"; receipt = "";
+        return "Mình đã bỏ bản nháp taxi. Bạn muốn làm gì tiếp?";
+      }
+      if (["all", "nha-trang"].includes(trip) && step === "review" && !/khong|chua|dung lai|sua|thanh \d/.test(text) && /\bluu\b|xac nhan|dong y/.test(text)) {
+        bills.unshift({id:"taxi", trip:"nha-trang", title:"Taxi", amount:fare, payer:"Lâm", people:trips.get("nha-trang").people});
+        step = "saved"; receipt = "invoice";
+        return "Đã lưu tiền taxi cho chuyến Nha Trang. Bạn còn muốn mình giúp gì nữa?";
+      }
+      if (["all", "nha-trang"].includes(trip) && ["created","review"].includes(step) && /taxi|sua.*thanh/.test(text)) {
+        const amountText = text.replace(/ba tram (nghin|ngan)/, "300 nghin").replace(/hai tram (bon|tu) muoi (nghin|ngan)/, "240 nghin");
+        const value = amountText.match(/(\d+(?:[.,]\d+)*)\s*(nghin|ngan|k\b|dong|₫)?/);
+        if (!value) return "Tiền taxi là bao nhiêu?";
+        const thousands = ["nghin","ngan","k"].includes(value[2]);
+        const digits = thousands && /^\d+[.,]\d{1,2}$/.test(value[1]) ? value[1].replace(",",".") : value[1].replace(/[.,]/g,"");
+        const amount = Number(digits) * (thousands ? 1000 : 1);
+        if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000000) return "Bạn đọc lại số tiền bằng đồng giúp mình nhé.";
+        fare = amount; step = "review"; scope = "nha-trang";
+        return "Taxi " + money(fare) + ", Lâm trả, chia đều ba người. Bạn muốn lưu hay sửa?";
+      }
+      if (/ket thuc|tam biet/.test(text)) return null;
+      return "Trong bản mẫu này, mình có thể tra công nợ, xem thành viên và ghi tiền taxi. Bạn muốn thử việc nào?";
+    }
+    function submitSpeech(text) {
+      if (!session) return;
+      interrupt();
+      transcript.push({who:"Bạn", text});
+      phase = "thinking";
+      renderBoth({follow:true});
+      const token = serial;
+      timer = setTimeout(() => {
+        if (token !== serial) return;
+        const answer = respond(text);
+        if (answer === null) endConversation();
+        else reply(answer);
+      }, 320);
+    }
+    function endConversation() {
+      stopSession();
+      mobile.close();
+      renderBoth();
+    }
+
+    function setupDesktop(mount) {
+      mount.append(document.querySelector("#app-template").content.cloneNode(true));
+      const field = name => mount.querySelector(`[data-ui="${name}"]`);
+      const log = field("log");
+      const detail = document.createElement("aside");
+      detail.className = "detail";
+      let selected = "nha-trang";
+      let page = "activities";
+      let selectedBill;
+      function render({follow = false} = {}) {
+        field("app").dataset.layout = layout;
+        field("session-button").textContent = session ? "Kết thúc phiên" : "Nói với PayMates";
+        field("session-button").dataset.session = session ? "end" : "start";
+        field("mic-status").textContent = phaseLabel();
+        field("voice-title").textContent = phaseLabel();
+        field("voice-hero").classList.toggle("off", !session || phase === "demo");
+        field("voice-tools").innerHTML = voiceTools();
+        const top = log.scrollTop;
+        renderLog(log);
+        if (!transcript.length) log.innerHTML = '<p class="message agent">Bạn muốn xem khoản cần trả hay ghi lại một chuyến đi?</p>';
+        if (session) log.insertAdjacentHTML("beforeend", resultCard());
+        log.scrollTop = follow ? log.scrollHeight : top;
+        const board = mount.querySelector(".board");
+        const showBoard = layout === "panel" || (layout === "workspace" && page !== "agent");
+        const directory = showBoard && page === "members" && layout === "workspace";
+        board.hidden = !showBoard;
+        board.style.display = showBoard ? "block" : "";
+        mount.querySelector(".workspace").hidden = layout === "workspace" && page !== "agent";
+        board.querySelector("h2").textContent = directory ? "Thành viên" : "Hoạt động";
+        board.querySelector("p").textContent = directory ? "Những người cùng tham gia các chuyến đi." : "Những chuyến bạn đang theo dõi.";
+        const ids = [...trips.keys()].reverse();
+        field("board-cards").innerHTML = ids.map(id => {
+          const trip = trips.get(id);
+          return `<article class="board-card"><h3>${esc(trip.title)}</h3><p>${esc(trip.people.join(", "))}</p>
+            ${directory ? "" : `<strong>${money(total(id))}</strong>`}
+            <button class="text-button" data-view-trip="${id}">Xem chi tiết</button></article>`;
+        }).join("");
+        if (!trips.has(selected)) selected = "da-lat";
+        const trip = trips.get(selected);
+        detail.hidden = !detailOpen;
+        detail.innerHTML = `<div class="detail-top"><div><span class="detail-label">Chi tiết hoạt động</span>
+          <h3>${esc(trip.title)}</h3></div><button class="icon-button" data-close-detail aria-label="Đóng chi tiết">×</button></div>
+          <hr class="detail-rule"><span class="detail-label">Tổng chi phí</span><strong class="detail-value">${money(total(selected))}</strong>
+          <hr class="detail-rule"><h4 class="detail-label">Thành viên</h4><p>${esc(trip.people.join(", "))}</p>
+          <hr class="detail-rule"><div class="manual-heading"><h4 class="detail-label">Hóa đơn</h4>${billButton(selected)}</div>
+          ${invoices(selected).map(b => `<div class="receipt-entry"><button class="text-button" data-view-bill="${b.id}">${esc(b.title)}</button>
+            <span>${b.draft ? "Cần làm rõ" : esc(b.payer) + " trả"}</span><b>${money(b.amount)}</b></div>`).join("") || "<p>Chưa có hóa đơn.</p>"}
+          <div class="receipt-action">${settlementButton(selected)}<button class="text-button" data-ask-trip>Hỏi về chuyến này</button></div>`;
+        if (selectedBill) {
+          const bill = bills.find(b => b.id === selectedBill);
+          detail.innerHTML = `<button class="text-button" data-view-trip="${selected}">← Hoạt động</button><h3>${esc(bill.title)}</h3>${invoiceDetail(bill)}`;
+        }
+        (showBoard ? board : field("surface")).append(detail);
+        for (const button of mount.querySelectorAll("[data-page]")) button.setAttribute("aria-pressed", String(button.dataset.page === page));
+      }
+      mount.addEventListener("click", event => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        if (button.hasAttribute("data-open-activities")) { layout = "workspace"; page = "activities"; }
+        else if (button.hasAttribute("data-page")) page = button.dataset.page;
+        else if (button.hasAttribute("data-view-trip") || button.dataset.trip) {
+          selected = button.dataset.viewTrip || button.dataset.trip;
+          selectedBill = button.dataset.mobile === "invoice" ? "taxi" : undefined;
+          detailOpen = true;
+        } else if (button.dataset.viewBill) selectedBill = button.dataset.viewBill;
+        else if (button.hasAttribute("data-close-detail")) detailOpen = false;
+        else if (button.hasAttribute("data-ask-trip")) { page = "agent"; startSession(selected); }
+        else return;
+        renderBoth();
+      });
+      return {render, viewTrip(id) { selected = id; selectedBill = undefined; detailOpen = true; }, showNewTrip() { selected = "nha-trang"; selectedBill = undefined; }, reset() { page = "activities"; selected = "da-lat"; selectedBill = undefined; }};
+    }
+
+    function setupMobile(mount) {
+      mount.append(document.querySelector("#mobile-template").content.cloneNode(true));
+      const field = (name) => mount.querySelector(`[data-mobile-ui="${name}"]`);
+      const command = (name) => mount.querySelector(`[data-mobile="${name}"]`);
+      const screen = field("screen");
+      const sheet = field("sheet");
+
+      const history = mount.querySelector("[data-mobile-history]");
+      let currentPage = "overview";
+      let selectedTrip = "nha-trang";
+      let selectedInvoice;
+      let agentOpen = false;
+      let recent = "";
+      let previousStep = step;
+
+      function screenContext() {
+        return ["detail", "invoice"].includes(currentPage) ? selectedTrip : "all";
+      }
+
+      function render() {
+        if (step !== previousStep) {
+          recent = step === "created" ? "Đã tạo chuyến Nha Trang" : step === "saved" ? "Đã lưu hóa đơn taxi" : "";
+          previousStep = step;
+        }
+        if (step === "empty" && screenContext() === "nha-trang") currentPage = "activities";
+
+        const scrollTop = screen.scrollTop;
+        const openTrips = [...trips.keys()].reverse();
+        const owedTrips = openTrips.filter(id => due(id) > 0);
+        function tripRow(id, debt = false) {
+          const trip = trips.get(id);
+          return `<button type="button" class="finance-row" data-mobile="trip" data-trip="${id}">
+            <span class="finance-icon ${id === "da-lat" ? "warm" : ""}" aria-hidden="true">◇</span>
+            <span><strong>${esc(trip.title)}</strong><small>${debt ? "Phần bạn cần trả" : trip.people.length + " người · " + trip.status}</small></span>
+            <span class="money">${money(debt ? due(id) : total(id))}</span></button>`;
+        }
+        function invoiceRow(b) {
+          return `<button type="button" class="finance-row" data-mobile="invoice" data-trip="${b.trip}" data-bill="${b.id}">
+            <span class="finance-icon" aria-hidden="true">↗</span><span><strong>${esc(b.title)}</strong>
+            <small>${esc(trips.get(b.trip).title)} · ${b.draft ? "Cần làm rõ" : esc(b.payer) + " trả"}</small></span><span class="money">${money(b.amount)}</span></button>`;
+        }
+        if (currentPage === "debts") {
+          screen.innerHTML = `<button class="text-button back" data-mobile="overview">← Tổng quan</button>
+            <h2>Khoản cần thanh toán</h2><div class="finance-list">${owedTrips.map(id => tripRow(id,true)).join("") || "Bạn đã thanh toán đủ."}</div>`;
+        } else if (currentPage === "invoice") {
+          const b = bills.find(item => item.id === selectedInvoice);
+          screen.innerHTML = `<button class="text-button back" data-mobile="trip" data-trip="${b.trip}">← ${esc(trips.get(b.trip).title)}</button>
+            <p class="finance-kicker">Chi tiết hóa đơn</p><h2>${esc(b.title)}</h2>
+            ${invoiceDetail(b)}
+            <div class="receipt-action"><button class="text-button" data-mobile="ask-here">Hỏi về khoản chi này</button></div>`;
+        } else if (currentPage === "detail") {
+          const trip = trips.get(selectedTrip);
+          screen.innerHTML = `<button class="text-button back" data-mobile="activities">← Hoạt động</button>
+            <p class="finance-kicker">${trip.status}</p><h2>${esc(trip.title)}</h2>
+            <div class="finance-detail"><p>Tổng chi phí</p><strong>${money(total(selectedTrip))}</strong>
+            <p>${trip.people.length} người · ${esc(trip.people.join(", "))}</p>
+            <p>Bạn cần trả ${money(due(selectedTrip))}.</p>
+            <button class="quiet" data-mobile="ask-here">Nói với PayMates về chuyến này</button></div>
+            <div class="receipt-action">${settlementButton(selectedTrip)}</div>
+            <div class="finance-title"><h3>Hóa đơn</h3>${billButton(selectedTrip)}</div>
+            <div class="finance-list">${invoices(selectedTrip).map(invoiceRow).join("") || '<p class="empty-list">Chưa có hóa đơn.</p>'}</div>`;
+        } else {
+          const overview = currentPage === "overview";
+          screen.innerHTML = `
+            <p class="finance-kicker">${overview ? "Chào Phúc" : "Chi tiêu chung"}</p>
+            <div class="manual-heading"><h2>${overview ? "Tổng quan" : "Hoạt động"}</h2><button class="primary" data-manual="activity">+ Tạo hoạt động</button></div>
+            ${overview ? `<section class="finance-summary" aria-label="Công nợ">
+              <p>Bạn cần trả</p><strong>${money(owedTrips.reduce((sum,id) => sum + due(id), 0))}</strong>
+              <div class="finance-summary-bottom">
+                <p>${owedTrips.length === 1 ? esc(trips.get(owedTrips[0]).title) : owedTrips.length + " hoạt động"}</p>
+                <button type="button" data-mobile="debts">Xem công nợ ↗</button>
+              </div></section>` : ""}
+            ${recent ? `<div class="finance-update"><span role="status">✓ ${recent}</span><button type="button" class="text-button" data-mobile="trip" data-trip="nha-trang">Xem</button></div>` : ""}
+            <div class="finance-title"><h3>${overview ? "Hoạt động gần đây" : "Đang theo dõi"}</h3>
+              ${overview ? '<button type="button" class="text-button" data-mobile="activities">Xem tất cả</button>' : ""}</div>
+            <div class="finance-list">${openTrips.map(id => tripRow(id)).join("")}</div>
+            ${overview ? `<div class="finance-title"><h3>Chi phí gần đây</h3></div>
+              <div class="finance-list">
+                ${bills.slice(0,5).map(invoiceRow).join("")}
+              </div>` : ""}`;
+        }
+        screen.scrollTop = scrollTop;
+        for (const page of ["overview", "activities"]) {
+          const activePage = ["overview", "debts"].includes(currentPage) ? "overview" : "activities";
+          if (page === activePage) command(page).setAttribute("aria-current", "page");
+          else command(page).removeAttribute("aria-current");
+        }
+
+        sheet.hidden = !agentOpen;
+        sheet.dataset.phase = phase;
+        const agent = command("agent");
+        agent.setAttribute("aria-expanded", String(agentOpen));
+        agent.innerHTML = `<span aria-hidden="true">✦</span>${session && !agentOpen ? phaseLabel() : "Trợ lý"}`;
+        field("presence").textContent = phaseLabel();
+        field("context").textContent = contextLabel();
+        field("turn").innerHTML = '<p class="voice-line"></p>' + resultCard() + voiceTools();
+        field("turn").querySelector(".voice-line").textContent = latestReply();
+        renderLog(history);
+      }
+
+      mount.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-mobile]");
+        if (!button) return;
+        const action = button.dataset.mobile;
+        if (["overview", "activities", "trip", "invoice", "debts"].includes(action)) {
+          currentPage = action === "trip" ? "detail" : action;
+          if (button.dataset.trip) selectedTrip = button.dataset.trip;
+          if (action === "invoice") selectedInvoice = button.dataset.bill || "taxi";
+          agentOpen = false;
+          screen.scrollTop = 0;
+        } else if (action === "agent" || action === "ask-here") {
+          agentOpen = action === "ask-here" || !agentOpen;
+          if (agentOpen && (!session || (action === "ask-here" && scope !== screenContext()))) startSession(screenContext());
+        } else if (action === "hide-agent") {
+          agentOpen = false;
+        }
+        renderBoth();
+        if (agentOpen) command("hide-agent").focus({preventScroll:true});
+        else if (action === "hide-agent") command("agent").focus({preventScroll:true});
+        else if (button.isConnected === false) screen.focus({preventScroll:true});
+      });
+
+      function reset() {
+        currentPage = "overview";
+        selectedTrip = "nha-trang";
+        agentOpen = false;
+        recent = "";
+        previousStep = step;
+        mount.querySelector("details").open = false;
+        screen.scrollTop = 0;
+      }
+      function close() { agentOpen = false; mount.querySelector("details").open = false; }
+      return { render, reset, close, viewTrip(id) { selectedTrip = id; currentPage = "detail"; agentOpen = false; screen.scrollTop = 0; } };
+    }
+
+    const mobile = setupMobile(document.querySelector('[data-mount="mobile"]'));
+    const desktop = setupDesktop(document.querySelector('[data-mount="desktop"]'));
+    const layoutOptions = document.querySelectorAll("[data-layout-option]");
+
+    function renderBoth(options) {
+      const focused = document.activeElement;
+      const preview = focused.closest("[data-mount]");
+      const sample = focused.dataset.sample;
+      mobile.render();
+      desktop.render(options);
+      if (preview && sample && !focused.isConnected) {
+        (preview.querySelector('[data-sample="' + sample + '"]') || preview.querySelector("[data-sample]"))?.focus({preventScroll:true});
+      }
+      document.querySelector("#caption").textContent = "Mobile mở Tổng quan và gọi Agent theo ngữ cảnh. " + messages[layout];
+      layoutOptions.forEach((button) => {
+        button.setAttribute("aria-pressed", String(button.dataset.layoutOption === layout));
+      });
+    }
+
+    const settlementQrImage = "data:image/gif;base64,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";
+    const settlementDialog = document.querySelector(".settlement-dialog");
+    function showSettlement(id) {
+      const trip = trips.get(id);
+      const amount = due(id);
+      const payers = approvedBills(id).filter(bill => bill.payer !== "Phúc" && portion(bill,"Phúc") > 0);
+      const payee = new Set(payers.map(bill => bill.payer)).size === 1 ? payers[0].payer : null;
+      const memo = "PAYMATES " + id.toUpperCase().replaceAll("-"," ");
+      settlementDialog.innerHTML = `<header class="invoice-dialog-head"><div><h2 id="settlement-title">Đối soát</h2><p>${esc(trip.title)}</p></div>
+        <button type="button" data-close-settlement class="icon-button" aria-label="Đóng">×</button></header>
+        <div class="receipt-entry"><span>Bạn cần trả</span><b>${money(amount)}</b></div>
+        ${amount && payee ? `<p>Người nhận <strong>${esc(payee)}</strong></p>
+          <details class="finance-history"><summary>Mã VietQR quyết toán</summary>
+            <img class="invoice-photo qr-preview" src="${settlementQrImage}" alt="QR quyết toán minh họa"><p>Mã minh họa · Chỉ dùng để xem giao diện</p>
+            <div class="receipt-entry"><span>Nội dung</span><strong>${memo}</strong></div>
+            <div class="receipt-action"><button class="text-button" data-copy-memo="${memo}">Sao chép nội dung</button>
+              <a class="text-button" href="${settlementQrImage}" download="paymates-qr-doi-soat-mau.gif">Lưu ảnh QR mẫu</a></div>
+          </details>` : ""}
+        <p aria-live="polite" data-settlement-status></p>`;
+      settlementDialog.showModal();
+    }
+    settlementDialog.addEventListener("click", async event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.hasAttribute("data-close-settlement")) settlementDialog.close();
+      else if (button.dataset.copyMemo) {
+        const status = settlementDialog.querySelector("[data-settlement-status]");
+        try {
+          await navigator.clipboard.writeText(button.dataset.copyMemo);
+          status.textContent = "Đã sao chép nội dung.";
+        } catch { status.textContent = button.dataset.copyMemo; }
+      }
+    });
+    function downloadReceipt(id) {
+      const b = bills.find(item => item.id === id);
+      const lines = [b.merchant || b.title, trips.get(b.trip).title, ...billItems(b).map(item => item.name + " · " + money(item.amount)),
+        "Tổng cộng " + money(b.amount), "Người trả trước " + b.payer];
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([lines.join("\n")], {type:"text/plain;charset=utf-8"}));
+      link.href = url;
+      link.download = id + ".txt";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    const dialog = document.querySelector(".manual-dialog");
+    const form = dialog.querySelector("form");
+    let manualPreview;
+    let manualTrip;
+    let manualTrigger;
+    const receiptPhoto = "../apps/web/app/paymates-ui/assets/images/receipt_cafe_lululola_1796099177282.jpg";
+    const sampleQrValue = "PAYMATES-PREVIEW-RECEIPT:CAFE";
+    const sampleQrImage = "data:image/gif;base64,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";
+    let invoiceSource = "";
+    let editingBill;
+    let sourcePhoto = "";
+    let receiptRecognition;
+    let sourceVersion = 0;
+
+    function billItems(bill) {
+      return bill.items || [{name:bill.title, amount:bill.amount, people:bill.people}];
+    }
+    function invoiceHeader(title) {
+      return `<header class="invoice-dialog-head"><div><h2 id="manual-title">${title}</h2><p>${esc(trips.get(manualTrip).title)}</p></div>
+        <button type="button" class="icon-button" data-dismiss aria-label="Đóng">×</button></header>`;
+    }
+    function showInvoiceSource(source = "") {
+      sourceVersion++;
+      invoiceSource = source;
+      const sources = [
+        ["qr","▦","Quét QR hóa đơn","Chụp mã hoặc chọn ảnh có QR"],
+        ["image","▧","Chọn ảnh hóa đơn","Kiểm tra các món sau khi đọc ảnh"],
+        ["voice","◉","Mô tả bằng voice","Nói hoặc nhập mô tả hóa đơn"],
+        ["manual","+","Nhập thủ công","Tự điền nội dung và số tiền"]
+      ];
+      const pictures = source === "qr" || source === "image";
+      form.innerHTML = invoiceHeader("Thêm hóa đơn") +
+        `<div class="invoice-sources" aria-label="Cách thêm hóa đơn">${sources.map(([key,icon,label,hint]) => `<button type="button" class="invoice-source" data-invoice-source="${key}" aria-pressed="${source === key}">
+          <span aria-hidden="true">${icon}</span><strong>${label}</strong><small>${hint}</small></button>`).join("")}</div>` +
+        (pictures ? `<div class="invoice-import">
+          <label>Ảnh ${source === "qr" ? "có mã QR" : "hóa đơn"}<input type="file" name="source-file" accept="image/*"></label>
+          <button type="button" class="quiet" data-camera>${source === "qr" ? "Chụp mã QR" : "Chụp hóa đơn"}</button>
+          <button type="button" class="primary" data-receipt-sample>${source === "qr" ? "Dùng QR mẫu" : "Dùng ảnh mẫu"}</button>
+          ${source === "qr" ? `<a class="text-button" href="${sampleQrImage}" download="paymates-qr-hoa-don-mau.gif">Tải mã QR mẫu</a>` : ""}
+        </div>` : "") +
+        (source === "voice" ? `<label>Mô tả hóa đơn<textarea name="description" rows="3" maxlength="350" placeholder="Cà phê 60 nghìn, bánh 90 nghìn"></textarea></label>
+          <div class="invoice-tools"><button type="button" class="quiet" data-invoice-voice>Mô tả bằng voice</button>
+          <button type="button" class="primary" data-read-description>Đọc mô tả</button>
+          <button type="button" class="quiet" data-description-sample>Dùng mô tả mẫu</button></div>` : "") +
+        '<p class="invoice-status" data-import-status role="status"></p>';
+      resizeManualDialog();
+    }
+    function receiptSample() {
+      const fromQr = invoiceSource === "qr";
+      showInvoiceReview({title:fromQr ? "Cà phê chuyến đi" : "Mountain View Cafe", merchant:fromQr ? "Cà phê mẫu" : "Mountain View Cafe",
+        items: [{name:"Cà phê", amount:60000}, {name:"Trà đào", amount:90000}]}, fromQr ? sampleQrImage : receiptPhoto);
+    }
+    async function readInvoiceFile(file) {
+      const version = ++sourceVersion;
+      const status = form.querySelector("[data-import-status]");
+      if (!file.type.startsWith("image/")) {
+        status.textContent = "Vui lòng chọn ảnh hóa đơn.";
+        return;
+      }
+      if (invoiceSource === "image") {
+        if (file.size > 8 * 1024 * 1024) {
+          status.textContent = "Chọn ảnh dưới 8 MB.";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (version !== sourceVersion) return;
+          showInvoiceReview({items:[{name:"",amount:0}]}, reader.result);
+          form.querySelector("[data-import-status]").textContent = "Ảnh đã được đính kèm. Bạn có thể nhập các món hoặc dùng ảnh mẫu để thử OCR.";
+        };
+        reader.onerror = () => { status.textContent = "Không mở được ảnh hóa đơn."; };
+        reader.readAsDataURL(file);
+        return;
+      }
+      const sample = atob(sampleQrImage.split(",")[1]);
+      if (file.size === sample.length) {
+        const actual = new Uint8Array(await file.arrayBuffer());
+        if (version !== sourceVersion) return;
+        if (actual.every((v,i) => v === sample.charCodeAt(i))) {
+          receiptSample();
+          return;
+        }
+      }
+      try {
+        if (!window.BarcodeDetector || !(await BarcodeDetector.getSupportedFormats()).includes("qr_code")) {
+          status.textContent = "Trình duyệt chưa hỗ trợ đọc QR từ ảnh. Bạn có thể chọn Dùng QR mẫu.";
+          return;
+        }
+        const bitmap = await createImageBitmap(file);
+        let codes;
+        try {
+          codes = await new BarcodeDetector({formats:["qr_code"]}).detect(bitmap);
+        } finally {
+          bitmap.close();
+        }
+        if (version !== sourceVersion) return;
+        if (codes.some(code => code.rawValue === sampleQrValue)) receiptSample();
+        else status.textContent = codes.length ? "Bản preview nhận mã hóa đơn mẫu của PayMates. Chọn Dùng QR mẫu để thử." : "Ảnh chưa có mã QR đọc được.";
+      } catch {
+        status.textContent = "Không đọc được ảnh QR. Thử ảnh rõ hơn hoặc chọn Dùng QR mẫu.";
+      }
+    }
+    function invoiceVoice(button, input) {
+      if (receiptRecognition) { receiptRecognition.stop(); return; }
+      const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const status = form.querySelector("[data-import-status]");
+      if (!Speech) {
+        status.textContent = "Trình duyệt chưa hỗ trợ voice. Bạn có thể nhập mô tả hoặc dùng mẫu.";
+        return;
+      }
+      const recognition = new Speech();
+      const apply = input.name === "instruction";
+      receiptRecognition = recognition;
+      recognition.lang = "vi-VN";
+      recognition.onresult = event => {
+        if (recognition !== receiptRecognition) return;
+        input.value = event.results[0][0].transcript;
+        if (!apply) readInvoiceDescription();
+      };
+      recognition.onerror = () => { if (receiptRecognition === recognition) status.textContent = "Không nhận được giọng nói. Bạn có thể nhập mô tả."; };
+      recognition.onend = () => {
+        if (recognition === receiptRecognition) receiptRecognition = null;
+        button.textContent = apply ? "Nhập mô tả bằng voice" : "Mô tả bằng voice";
+      };
+      try { recognition.start(); button.textContent = "Dừng ghi âm"; }
+      catch { receiptRecognition = null; status.textContent = "Không mở được mic."; }
+    }
+    function readInvoiceDescription() {
+      const description = form.elements.description.value.trim();
+      const parts = [...description.matchAll(/([^\d,;\n]+?)\s+(\d+(?:[.,]\d{3})*)\s*(nghìn|ngàn|k\b|đồng|₫)?/gi)];
+      const items = parts.map(([,name,digits,unit]) => ({name:name.trim(), amount:Number(digits.replace(/[.,]/g,"")) * (/nghìn|ngàn|k/i.test(unit || "") ? 1000 : 1)}));
+      if (!items.length || items.some(item => !item.name || item.amount < 1 || item.amount > 1000000000)) {
+        form.querySelector("[data-import-status]").textContent = "Thử ghi tên món và số tiền, ví dụ “Cà phê 60 nghìn, bánh 90 nghìn”.";
+        return;
+      }
+      showInvoiceReview({title:"Hóa đơn mới", items});
+    }
+    function itemFields(item, index, people) {
+      return `<fieldset class="invoice-item">
+        <legend>Món ${index + 1}</legend>
+        <div class="invoice-item-fields">
+          <label>Tên món<input name="item-name" value="${esc(item.name)}" maxlength="100"></label>
+          <label>Số tiền (₫)<input type="number" inputmode="numeric" name="amount" value="${item.amount || ""}" min="1" max="1000000000" required></label>
+        </div>
+        <div class="invoice-people"><span>Chia cho</span>${people.map(name => `<label class="participant"><input type="checkbox" name="split" value="${esc(name)}" ${(item.people || people).includes(name) ? "checked" : ""}>${esc(name)}</label>`).join("")}</div>
+        ${index > 0 ? '<button type="button" class="text-button" data-remove-item>Xóa món</button>' : ""}
+      </fieldset>`;
+    }
+    function showInvoiceReview(draft, photo = "") {
+      sourceVersion++;
+      sourcePhoto = photo;
+      const trip = trips.get(manualTrip);
+      const manual = invoiceSource === "manual";
+      form.innerHTML = invoiceHeader(editingBill ? "Cập nhật hóa đơn" : manual ? "Nhập thủ công" : "Kiểm tra hóa đơn")
+        + (photo ? `<img class="invoice-photo ${invoiceSource === "qr" ? "qr-preview" : ""}" src="${esc(photo)}" alt="${invoiceSource === "qr" ? "QR hóa đơn mẫu" : "Ảnh hóa đơn"}">` : "")
+        + `<div class="invoice-item-fields"><label>Tên hóa đơn<input name="title" value="${esc(draft.title || "")}" maxlength="100" required autofocus></label>
+        <label>Cửa hàng<input name="merchant" value="${esc(draft.merchant || "")}" maxlength="100"></label></div>
+        <label>Người thanh toán<select name="payer">${trip.people.map(name => `<option ${draft.payer === name ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>
+        <div class="invoice-edit-items">${draft.items.map((item,index) => itemFields(item,index,trip.people)).join("")}</div>
+        <div class="invoice-tools"><button type="button" class="quiet" data-add-item>+ Thêm món</button>
+          <button type="button" class="quiet" data-split="equal" aria-pressed="true">Chia đều</button>
+          <button type="button" class="quiet" data-split="custom" aria-pressed="false">Chia custom</button></div>
+        <div class="invoice-custom" hidden><label>Mô tả cách chia custom<input name="instruction" placeholder="Ví dụ: Mai không uống trà đào"></label>
+          <div class="invoice-tools"><button type="button" class="quiet" data-invoice-voice>Nhập mô tả bằng voice</button><button type="button" class="quiet" data-apply-split>AI chia</button></div></div>
+        <p class="invoice-status" data-import-status role="status"></p>
+        <footer class="invoice-footer"><strong data-invoice-total></strong><div class="invoice-tools"><button type="button" class="quiet" ${editingBill ? "data-dismiss" : 'data-invoice-source=""'}>${editingBill ? "Hủy" : "Quay lại"}</button>
+          <button type="submit" class="quiet" value="draft">Lưu nháp</button><button type="submit" class="primary" value="save">Lưu hóa đơn</button></div></footer>`;
+      setSplitMode(editingBill ? "custom" : "equal");
+      updateInvoiceTotal();
+      resizeManualDialog();
+    }
+    function updateInvoiceTotal() {
+      const label = form.querySelector("[data-invoice-total]");
+      if (label) label.textContent = "Tổng " + money(Array.from(form.querySelectorAll('[name="amount"]')).reduce((sum,input) => sum + (input.valueAsNumber || 0), 0));
+    }
+    function setSplitMode(mode) {
+      form.querySelector(".invoice-custom").hidden = mode !== "custom";
+      for (const button of form.querySelectorAll("[data-split]")) button.setAttribute("aria-pressed", String(button.dataset.split === mode));
+      if (mode === "equal") for (const input of form.querySelectorAll('[name="split"]')) input.checked = true;
+    }
+    function applySplitDescription() {
+      const status = form.querySelector("[data-import-status]");
+      const clause = form.elements.instruction.value.trim().toLocaleLowerCase("vi").match(/^(.+?) không (?:ăn|uống|dùng) (.+?)[.!]?$/);
+      if (clause) {
+        const rows = Array.from(form.querySelectorAll(".invoice-item")).filter(row => row.querySelector('[name="item-name"]').value.toLocaleLowerCase("vi").includes(clause[2]));
+        const member = rows.flatMap(row => Array.from(row.querySelectorAll('[name="split"]'))).filter(input => input.value.toLocaleLowerCase("vi") === clause[1]);
+        if (member.length) { for (const input of member) input.checked = false; status.textContent = "Đã cập nhật người chia món. Bạn có thể kiểm tra và chỉnh lại."; return; }
+      }
+      status.textContent = "Thử mẫu “Mai không uống trà đào” hoặc chọn người chia trực tiếp dưới từng món.";
+    }
+    function savePreviewInvoice(data, draft) {
+      const items = Array.from(form.querySelectorAll(".invoice-item")).map(row => ({
+        name: row.querySelector('[name="item-name"]').value.trim() || data.get("title").trim(),
+        amount: row.querySelector('[name="amount"]').valueAsNumber,
+        people: Array.from(row.querySelectorAll('[name="split"]:checked'), input => input.value)
+      }));
+      if (!items.length || items.some(item => !Number.isSafeInteger(item.amount) || item.amount < 1 || !item.people.length)) {
+        form.querySelector("[data-import-status]").textContent = "Mỗi món cần có số tiền và ít nhất một người cùng chia.";
+        return false;
+      }
+      const bill = {id:editingBill?.id || "bill-" + nextId++, trip:manualTrip, title:data.get("title").trim(), merchant:data.get("merchant").trim(),
+        payer:data.get("payer"), amount:items.reduce((sum,item) => sum + item.amount, 0), items, draft, photo:sourcePhoto,
+        people:[...new Set(items.flatMap(item => item.people))]};
+      if (editingBill) Object.assign(editingBill,bill);
+      else bills.unshift(bill);
+      return true;
+    }
+
+    function openManual(button) {
+      manualTrigger = button;
+      manualPreview = button.closest("[data-mount]");
+      manualTrip = button.dataset.for;
+      editingBill = button.dataset.editBill ? bills.find(b => b.id === button.dataset.editBill) : null;
+      if (session) interrupt();
+      dialog.classList.toggle("invoice-dialog", Boolean(manualTrip));
+      if (editingBill) {
+        invoiceSource = editingBill.photo === sampleQrImage ? "qr" : "manual";
+        showInvoiceReview({...editingBill, items:billItems(editingBill)}, editingBill.photo);
+      } else if (manualTrip) showInvoiceSource();
+      else form.innerHTML = `<h2 id="manual-title">Tạo hoạt động</h2>
+        <label>Tên hoạt động<input name="title" maxlength="100" required autofocus autocomplete="off"></label>
+        <p>Phúc (bạn) đã có trong hoạt động.</p><label>Thành viên khác<input name="members" maxlength="250" placeholder="Lan, Bình" aria-describedby="members-tip"></label>
+        <small id="members-tip">Nhập tên cách nhau bằng dấu phẩy.</small>
+        <footer><button type="button" class="quiet" data-dismiss>Hủy</button><button class="primary" type="submit">Tạo hoạt động</button></footer>`;
+      resizeManualDialog();
+      dialog.showModal();
+    }
+    function resizeManualDialog() {
+      const rect = manualPreview.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const right = Math.min(innerWidth, rect.right);
+      dialog.style.width = Math.min(manualTrip ? 560 : 400, right - left - 20) + "px";
+      dialog.style.left = (left + right) / 2 + "px";
+    }
+    window.addEventListener("resize", () => { if (dialog.open) resizeManualDialog(); });
+    dialog.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.hasAttribute("data-dismiss")) dialog.close();
+      else if (button.hasAttribute("data-invoice-source")) {
+        abortReceiptVoice();
+        if (button.dataset.invoiceSource === "manual") {
+          invoiceSource = "manual";
+          showInvoiceReview({items:[{name:"",amount:0}]});
+        } else showInvoiceSource(button.dataset.invoiceSource);
+        form.querySelector('[name="title"], [aria-pressed="true"], [data-invoice-source]')?.focus();
+      } else if (button.hasAttribute("data-camera")) {
+        const input = form.elements["source-file"];
+        input.setAttribute("capture","environment");
+        input.click();
+        input.removeAttribute("capture");
+      } else if (button.hasAttribute("data-receipt-sample")) receiptSample();
+      else if (button.hasAttribute("data-read-description")) { abortReceiptVoice(); readInvoiceDescription(); }
+      else if (button.hasAttribute("data-description-sample")) {
+        abortReceiptVoice();
+        form.elements.description.value = "Cà phê 60 nghìn, trà đào 90 nghìn";
+        readInvoiceDescription();
+      } else if (button.hasAttribute("data-invoice-voice")) invoiceVoice(button, form.elements.instruction || form.elements.description);
+      else if (button.dataset.split) setSplitMode(button.dataset.split);
+      else if (button.hasAttribute("data-apply-split")) applySplitDescription();
+      else if (button.hasAttribute("data-add-item")) {
+        const list = form.querySelector(".invoice-edit-items");
+        list.insertAdjacentHTML("beforeend", itemFields({name:"",amount:0}, list.children.length, trips.get(manualTrip).people));
+        list.lastElementChild.querySelector("input").focus();
+      } else if (button.hasAttribute("data-remove-item")) {
+        button.closest(".invoice-item").remove();
+        updateInvoiceTotal();
+      }
+    });
+    function abortReceiptVoice() {
+      const recognition = receiptRecognition;
+      receiptRecognition = null;
+      recognition?.abort();
+    }
+    dialog.addEventListener("close", () => {
+      sourceVersion++;
+      abortReceiptVoice();
+      if (session && !document.hidden) listen(serial);
+      if (manualTrigger?.isConnected) manualTrigger.focus({preventScroll:true});
+      else manualPreview?.querySelector('[data-manual="invoice"], [data-manual="activity"]')?.focus({preventScroll:true});
+    });
+    form.addEventListener("change", event => {
+      const field = event.target;
+      if (field.name === "source-file" && field.files[0]) void readInvoiceFile(field.files[0]);
+      if (field.name === "split") setSplitMode("custom");
+    });
+    form.addEventListener("input", () => {
+      updateInvoiceTotal();
+      for (const input of form.querySelectorAll("input:invalid")) input.setCustomValidity("");
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const title = data.get("title")?.trim();
+      if (!form.elements.title) return;
+      if (!title) {
+        form.elements.title.setCustomValidity("Vui lòng nhập tên.");
+        form.reportValidity();
+        return;
+      }
+      let id = manualTrip;
+      const draft = event.submitter?.value === "draft";
+      if (id) {
+        if (!savePreviewInvoice(data,draft)) return;
+      } else {
+        const people = ["Phúc"];
+        for (const entry of data.get("members").split(",")) {
+          const name = entry.trim().normalize("NFC");
+          if (name && !people.some(person => person.toLocaleLowerCase("vi") === name.toLocaleLowerCase("vi"))) people.push(name);
+        }
+        id = newTrip(title, people);
+      }
+      const fromPhone = manualPreview.dataset.mount === "mobile";
+      (fromPhone ? mobile : desktop).viewTrip(id);
+      dialog.close();
+      renderBoth();
+      const notice = manualPreview.querySelector("[data-notice]");
+      notice.textContent = (draft ? "Đã lưu nháp " : manualTrip ? "Đã lưu hóa đơn " : "Đã tạo hoạt động ") + title + ".";
+      clearTimeout(notice.dismissTimer);
+      notice.dismissTimer = setTimeout(() => { notice.textContent = ""; }, 4000);
+    });
+
+    document.addEventListener("click", event => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      if (button.dataset.manual) openManual(button);
+      else if (button.dataset.downloadBill) downloadReceipt(button.dataset.downloadBill);
+      else if (button.dataset.settlement) showSettlement(button.dataset.settlement);
+      else if (button.dataset.session === "start") startSession("all");
+      else if (button.dataset.session === "end") {
+        const onPhone = button.closest(".finance-phone");
+        endConversation();
+        if (onPhone) document.querySelector('.finance-tabs [data-mobile="agent"]').focus({preventScroll:true});
+      } else if (button.hasAttribute("data-show-samples")) {
+        const preview = button.closest("[data-mount]");
+        showSamples = button.getAttribute("aria-expanded") !== "true";
+        renderBoth();
+        preview.querySelector("[data-show-samples]").focus({preventScroll:true});
+      } else if (button.dataset.sample) submitSpeech(samples[button.dataset.sample][1]);
+    });
+    window.speechSynthesis?.getVoices();
+    document.addEventListener("visibilitychange", () => { if (document.hidden && session) endConversation(); });
+    window.addEventListener("pagehide", () => { stopSession(); abortReceiptVoice(); });
+
+    layoutOptions.forEach((button) => button.addEventListener("click", () => {
+      layout = button.dataset.layoutOption;
+      renderBoth();
+    }));
+    document.querySelector(".reset").addEventListener("click", () => {
+      step = "empty";
+      resetLedger();
+      for (const notice of document.querySelectorAll("[data-notice]")) { clearTimeout(notice.dismissTimer); notice.textContent = ""; }
+      stopSession();
+      fare = 300000;
+      detailOpen = false;
+
+      transcript = []; receipt = ""; scope = "all";
+      mobile.reset();
+      desktop.reset();
+      renderBoth({ follow: true });
+    });
+    renderBoth();
+  </script>
+</body>
+</html>

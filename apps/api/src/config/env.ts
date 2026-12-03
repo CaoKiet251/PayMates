@@ -15,8 +15,13 @@ const EnvironmentSchema = z.object({
   HOST: z.string().default("0.0.0.0"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  OPENAI_API_KEY: z.string().min(1).optional(),
+  DATABASE_POOL_MAX: z.coerce.number().int().positive().optional(),
+  API_WEB_ORIGIN: z.url().optional(),
+  OPENAI_API_KEY: z.string().trim().transform((value) => value || undefined).optional(),
   OPENAI_LLM_MODEL: z.string().default("gpt-6-luna"),
+  OPENAI_REALTIME_ENABLED: z.preprocess((value) => value === "true" || value === true, z.boolean()),
+  OPENAI_REALTIME_MODEL: z.string().default("gpt-realtime-2.1-mini"),
+  OPENAI_REALTIME_VOICE: z.string().default("cedar"),
   OPENAI_TRANSCRIBE_MODEL: z.string().default("gpt-transcribe"),
   OPENAI_MAX_AUDIO_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024)
 });

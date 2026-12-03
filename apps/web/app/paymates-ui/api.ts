@@ -1,10 +1,34 @@
+import type { AgentPatch, Intent } from "./agent/draft";
+
 export interface AuthCredentials {
   email: string;
   password: string;
   rememberMe?: boolean;
 }
 
-const API_PREFIX = "/api/v1";
+export type AssistantMessage = { role: "assistant" | "user"; text: string };
+export type AssistantCreation = { title: string; description?: string; startsAt?: string; personIds: string[]; newMemberNames: string[]; clientRequestId: string; continuation?: string };
+export type AssistantTurn = {
+  sessionId: string; turnId: string; kind: "message" | "greeting" | "created";
+  entryIntent: "assistant" | "create_activity"; timeZone: string; text?: string;
+  visibleActivityId?: string; referencedActivityId?: string; createdActivityId?: string;
+  history: AssistantMessage[];
+};
+export type AssistantCard = { label: string; detail?: string; activityId?: string; kind?: "choose" };
+export type AssistantAction = { activityId: string; label: string; detail: string; requestId: string } & (
+  | { kind: "receipt"; title: string; amount: number; payerId: string; participantIds: string[] }
+  | { kind: "split"; receiptId: string; participantIds: string[]; expectedUpdatedAt: string }
+  | { kind: "reminder"; memberId: string; text: string }
+);
+export type AssistantReply = { reply: string; cards: AssistantCard[]; focusId?: string | null; creation?: AssistantCreation; action?: AssistantAction };
+
+const API_PREFIX = `${process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? ""}/api/v1`;
+
+function checkUploadSize(file: Blob, label: string) {
+  if (process.env.NEXT_PUBLIC_API_BASE_URL && file.size > 4 * 1024 * 1024) {
+    throw new ApiError(`${label} vượt quá giới hạn 4 MiB.`, 413);
+  }
+}
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -29,6 +53,7 @@ async function request<T>(path: string, init: RequestInit = {}, allowRefresh = t
         window.localStorage.setItem("paymates_refresh_token", refreshed.refreshToken);
         return request<T>(path, init, false);
       } catch {
+        if (init.signal?.aborted) throw init.signal.reason;
         // Preserve the original 401 when the refresh session is also invalid.
       }
     }
@@ -63,30 +88,52 @@ export const paymatesApi = {
     return request<ApiGroup>("/groups", { method: "POST", body: JSON.stringify(input) });
   },
   activities() { return request<{ items: ApiActivity[] }>("/activities"); },
-  createActivity(input: { title: string; description?: string; groupId?: string; personIds: string[]; startsAt?: string; receipts?: unknown[]; clientRequestId?: string }) {
-    return request<{ id: string } & ApiActivity>("/activities", { method: "POST", body: JSON.stringify(input) });
+  createActivity(input: { title: string; description?: string; groupId?: string; personIds: string[]; newMemberNames?: string[]; startsAt?: string; receipts?: unknown[]; clientRequestId?: string }, signal?: AbortSignal) {
+    return request<{ id: string } & ApiActivity>("/activities", { method: "POST", body: JSON.stringify(input), signal });
   },
   updateActivity(id: string, input: Record<string, unknown>) {
     return request<{ id: string } & ApiActivity>(`/activities/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
-  activity(id: string) { return request<ApiActivityDetail>(`/activities/${id}`); },
+  activity(id: string, signal?: AbortSignal) { return request<ApiActivityDetail>(`/activities/${id}`, { signal }); },
   summary(id: string) { return request<ApiSummary>(`/activities/${id}/summary`); },
   createReceipt(activityId: string, input: Record<string, unknown>) {
     return request<ApiReceipt>(`/activities/${activityId}/receipts`, { method: "POST", body: JSON.stringify(input) });
   },
-  transcribe(audio: Blob, fileName = "recording.webm") {
+  async transcribe(chunks: Blob[], recorderMimeType: string, signal?: AbortSignal) {
+    // Firefox can leave recorder.mimeType empty when it produces Ogg audio.
+    const audio = new Blob(chunks, { type: chunks[0]?.type || recorderMimeType });
+    checkUploadSize(audio, "Tệp ghi âm");
     const form = new FormData();
-    form.append("audio", audio, fileName);
+    form.append("audio", audio, "recording");
     form.append("language", "vi");
-    return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form });
+    return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form, signal });
+  },
+  assistantTurn(input: AssistantTurn, signal: AbortSignal) {
+    return request<AssistantReply>("/ai/assistant/turn", { method: "POST", body: JSON.stringify(input), signal });
+  },
+  agentTurn(input: {
+    intent: Intent; text: string;
+    context: {
+      people: string[]; activityTitle?: string;
+      draft: { title: string; amountVnd: number | null; payer?: string; participants: string[] };
+    };
+  }, signal: AbortSignal) {
+    return request<AgentPatch>("/ai/turn", { method: "POST", body: JSON.stringify(input), signal });
+  },
+  transcriptionSecret(signal: AbortSignal) {
+    return request<{ clientSecret: string }>("/ai/realtime/transcription-secret", { method: "POST", signal });
+  },
+  realtimeClientSecret(signal?: AbortSignal) {
+    return request<{ clientSecret: string; expiresAt: number | null; model: string }>("/ai/realtime/client-secret", { method: "POST", body: "{}", signal });
   },
   parseActivity(input: { prompt: string; groupId?: string; selectedMemberNames?: string[] }) {
     return request<ApiActivityDraft>("/ai/parse-activity", { method: "POST", body: JSON.stringify(input) });
   },
-  ocrReceipt(image: File) {
+  async ocrReceipt(image: File, signal?: AbortSignal) {
+    checkUploadSize(image, "Ảnh hóa đơn");
     const form = new FormData();
     form.append("image", image, image.name);
-    return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form });
+    return request<ApiReceiptDraft>("/ai/ocr-receipt", { method: "POST", body: form, signal });
   },
   parseReceiptText(transcript: string) {
     return request<ApiReceiptDraft>("/ai/parse-receipt-text", { method: "POST", body: JSON.stringify({ transcript }) });
@@ -106,21 +153,35 @@ export const paymatesApi = {
   updatePerson(id: string, input: Record<string, unknown>) {
     return request<ApiPerson>(`/people/${id}`, { method: "PATCH", body: JSON.stringify(input) });
   },
-  repay(settlementId: string) {
-    return request<ApiSettlement>(`/settlements/${settlementId}/repayments`, { method: "POST", body: "{}" });
+  markMemberPaid(activityId: string, memberId: string) {
+    return request<{ ok: true }>(`/activities/${activityId}/settlements/mark-paid`, { method: "POST", body: JSON.stringify({ memberId }) });
   },
   sendZaloReminder(input: { activityId: string; memberId: string; text: string }) {
-    return request<{ ok: boolean; memberId: string }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
+    return request<{ ok: true }>("/zalo/send-reminder", { method: "POST", body: JSON.stringify(input) });
+  },
+  createZaloGroupLinkCode(activityId: string) {
+    return request<{ command: string; expiresAt: string }>(`/zalo/activities/${activityId}/group-link-code`, { method: "POST" });
+  },
+  unlinkZaloGroup(activityId: string, linkId: string) {
+    return request<{ ok: true }>(`/zalo/activities/${activityId}/group-unlink`, { method: "POST", body: JSON.stringify({ linkId }) });
+  },
+  sendZaloGroupReminder(activityId: string, input: { requestId: string; linkId: string; previewHash: string }) {
+    return request<ZaloGroupDelivery>(`/zalo/activities/${activityId}/group-reminder`, { method: "POST", body: JSON.stringify(input) });
   },
 };
 
+export type ZaloGroupState = { status: "unlinked" } | { status: "pending"; expiresAt: string }
+  | { status: "linked"; linkId: string; text: string; previewHash: string };
+type ZaloGroupDelivery = { status: "sending" | "unconfirmed" } | { status: "sent"; messageId: string }
+  | { status: "failed"; message: string };
+
 export interface ApiPerson { id: string; name: string; displayName: string; email?: string | null; phone?: string | null; bank?: string | null; accountNumber?: string | null; accountHolder?: string | null; }
-export interface ApiMember extends ApiPerson { personId: string; initials: string; role: string; status: string; }
+export interface ApiMember extends ApiPerson { personId: string; initials: string; role: string; status: string; zaloLinked?: boolean; canLinkZalo?: boolean; }
 export interface ApiGroup { id: string; name: string; description?: string | null; emoji?: string | null; memberCount: number; memberNames: string[]; members: ApiPerson[]; }
 export interface ApiReceipt { id: string; code: string; title: string; merchantName?: string | null; amount: number; status: string; imageUrl?: string | null; payerId: string; payerName: string; participantIds: string[]; items: Array<{ id: string; name: string; amount: number; participantIds: string[] }>; }
 export interface ApiActivity { id: string; title: string; description?: string | null; status: string; startsAt?: string | null; totalCost: number; organizer: ApiPerson; totalMembers: number; members: ApiMember[]; invoiceCount: number; }
-export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; invoices: ApiReceipt[]; }
-export interface ApiSummary { activityId: string; totalCost: number; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
+export interface ApiActivityDetail extends ApiActivity { bankName?: string | null; bankAccount?: string | null; bankHolder?: string | null; canSendZaloReminders?: boolean; canManagePaymentAccount?: boolean; zaloGroup?: ZaloGroupState; invoices: ApiReceipt[]; }
+export interface ApiSummary { activityId: string; totalCost: number; paymentReady: boolean; members: Array<ApiMember & { advancePaid: number; shouldPay: number; netBalance: number; amountDue: number; paidStatus: string }>; settlements: ApiSettlement[]; settledCount: number; }
 export interface ApiSettlement { id: string; debtorId: string; creditorId: string; amount: number; status: string; paidAt?: string | null; }
 export interface ApiReceiptDraft {
   title: string;

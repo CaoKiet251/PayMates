@@ -149,7 +149,7 @@ export const AiCreateActivityModal: React.FC<AiCreateActivityModalProps> = ({
         stream.getTracks().forEach((track) => track.stop());
         setIsRecording(false);
         try {
-          const result = await paymatesApi.transcribe(new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' }));
+          const result = await paymatesApi.transcribe(audioChunksRef.current, recorder.mimeType);
           if (result.transcript) setPrompt((prev) => (prev ? `${prev} ${result.transcript}` : result.transcript));
           onNotify('Đã chuyển voice thành văn bản.', 'check', 'success');
         } catch (error) {
@@ -162,61 +162,6 @@ export const AiCreateActivityModal: React.FC<AiCreateActivityModalProps> = ({
     } catch {
       onNotify('Không thể truy cập microphone.', 'error', 'error');
     }
-  };
-
-  const handleVoiceToggle = () => {
-    if (isRecording) {
-      setIsRecording(false);
-      return;
-    }
-
-    // Try Web Speech API if available, otherwise sample Vietnamese transcript after recording wave
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
-
-    if (SpeechRec) {
-      try {
-        const rec = new SpeechRec() as {
-          lang: string;
-          interimResults: boolean;
-          onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-          onerror: () => void;
-          onend: () => void;
-          start: () => void;
-        };
-        rec.lang = 'vi-VN';
-        rec.interimResults = false;
-        setIsRecording(true);
-        onNotify('Đang lắng nghe giọng nói tiếng Việt...', 'mic');
-        rec.onresult = (event) => {
-          const text = event.results[0]?.[0]?.transcript;
-          if (text) {
-            setPrompt((prev) => (prev ? `${prev} ${text}` : text));
-            onNotify('Đã nhận diện giọng nói thành văn bản!', 'check', 'success');
-          }
-        };
-        rec.onerror = () => {
-          setIsRecording(false);
-          setPrompt(PROMPT_CHIPS[0]);
-          onNotify('Đã chèn mẫu lệnh giọng nói tiếng Việt', 'mic');
-        };
-        rec.onend = () => setIsRecording(false);
-        rec.start();
-        return;
-      } catch {
-        setIsRecording(false);
-      }
-    }
-
-    setIsRecording(true);
-    onNotify('Đang nhận diện giọng nói tiếng Việt...', 'mic');
-    setTimeout(() => {
-      setIsRecording(false);
-      setPrompt(PROMPT_CHIPS[0]);
-      onNotify('AI đã chuyển giọng nói thành văn bản thành công!', 'check', 'success');
-    }, 1200);
   };
 
   const handleSubmit = async () => {
@@ -383,9 +328,9 @@ export const AiCreateActivityModal: React.FC<AiCreateActivityModalProps> = ({
         dateRange: data.dateRange || 'Hôm nay',
         organizerName: memberObjs[0]?.name || 'Minh Trí',
         organizerPhone: '0903 123 456',
-        bankName: 'Techcombank',
-        bankAccount: '19036888209888',
-        bankHolder: 'NGUYEN MINH TRI',
+        bankName: '',
+        bankAccount: '',
+        bankHolder: '',
         shareSlug: `/p/act-${Math.floor(1000 + Math.random() * 9000)}`,
         status,
         icon: data.icon || 'auto_awesome',

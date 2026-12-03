@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import type { Prisma } from "../generated/client.js";
 import { prisma as prismaClient } from "../lib/prisma.js";
 
 // Prisma is regenerated during the API build after migrations. The loose
@@ -6,7 +7,8 @@ import { prisma as prismaClient } from "../lib/prisma.js";
 export const prisma: any = prismaClient;
 
 export async function readBody(request: Request): Promise<Record<string, unknown>> {
-  try { return (await request.json()) as Record<string, unknown>; } catch { return {}; }
+  const body: unknown = await request.json().catch(() => null);
+  return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
 }
 
 export function asString(value: unknown, fallback = "") {
@@ -31,10 +33,18 @@ export function verifyPassword(password: string, encoded: string | null) {
 }
 
 export function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
-export function createAccessToken(personId: string) { return `${personId}.${randomBytes(24).toString("base64url")}`; }
+export const ACCESS_TOKEN_LIFETIME = 900;
 
 export function personView(person: any) {
   return { id: person.id, name: person.displayName, displayName: person.displayName, email: person.accountKey, phone: person.phone, bank: person.bankName, accountNumber: person.bankAccount, accountHolder: person.bankHolder, zaloChatId: person.zaloChatId ?? null };
+}
+
+export function personNameView(person: { id: string; displayName: string }) {
+  return { id: person.id, name: person.displayName, displayName: person.displayName };
+}
+
+export function contactView(person: any, actorId: string) {
+  return person.id === actorId || person.contactOwnerId === actorId ? personView(person) : personNameView(person);
 }
 
 export function memberView(member: any) {
@@ -46,23 +56,44 @@ export function receiptView(receipt: any) {
   return { id: receipt.id, code: receipt.code, title: receipt.title, merchantName: receipt.merchantName, amount: receipt.amount, status: receipt.status.toLowerCase(), imageUrl: receipt.imageUrl, note: receipt.note, payerId: receipt.payerId, payerName: receipt.payer.displayName, participantIds: receipt.participants.map((item: any) => item.personId), items: receipt.items.map((item: any) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participants.map((participant: any) => participant.personId) })) };
 }
 
-export function actorIdFromRequest(request: Request) {
-  const explicit = request.headers.get("x-person-id");
-  if (explicit) return explicit;
-  const authorization = request.headers.get("authorization");
-  return authorization?.startsWith("Bearer ") ? authorization.slice(7).split(".")[0] : null;
-}
-
 export async function getActor(request: Request) {
-  const id = actorIdFromRequest(request);
-  return id ? prisma.person.findUnique({ where: { id } }) : prisma.person.findFirst({ orderBy: { createdAt: "asc" } });
+  const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) return null;
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - ACCESS_TOKEN_LIFETIME * 1000);
+  const session = await prismaClient.authSession.findUnique({
+    where: {
+      accessTokenHash: hashToken(token),
+      expiresAt: { gt: now },
+      OR: [{ lastRefreshedAt: { gt: cutoff } }, { lastRefreshedAt: null, issuedAt: { gt: cutoff } }],
+      revokedAt: null
+    },
+    include: { person: true }
+  });
+  return session?.person ?? null;
 }
 
-export async function createSession(personId: string, rememberMe = false) {
+export async function createSession(personId: string, rememberMe = false, db: Prisma.TransactionClient = prismaClient) {
+  const accessToken = randomBytes(32).toString("base64url");
   const refreshToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000);
-  const session = await prisma.authSession.create({ data: { personId, refreshTokenHash: hashToken(refreshToken), rememberMe, expiresAt } });
-  return { accessToken: createAccessToken(personId), refreshToken, sessionId: session.id, expiresInSeconds: 900, sessionExpiresAt: expiresAt.toISOString() };
+  const session = await db.authSession.create({ data: { personId, accessTokenHash: hashToken(accessToken), refreshTokenHash: hashToken(refreshToken), rememberMe, expiresAt } });
+  return { accessToken, refreshToken, sessionId: session.id, expiresInSeconds: ACCESS_TOKEN_LIFETIME, sessionExpiresAt: expiresAt.toISOString() };
+}
+
+export function activityAccess(personId: string): Prisma.ActivityWhereInput {
+  return { OR: [{ organizerPersonId: personId }, { members: { some: { personId, status: "ACTIVE", removedAt: null } } }] };
+}
+
+export function workspacePeople(personId: string): Prisma.PersonWhereInput {
+  return { OR: [
+    { id: personId },
+    { contactOwnerId: personId },
+    { accountKey: null, contactOwnerId: null, OR: [
+      { groupMemberships: { some: { group: { ownerPersonId: personId } } } },
+      { activityMemberships: { some: { activity: { organizerPersonId: personId } } } }
+    ] }
+  ] };
 }
 
 export function refreshTokenFromRequest(request: Request, input: Record<string, unknown>) {
@@ -71,3 +102,4 @@ export function refreshTokenFromRequest(request: Request, input: Record<string, 
 }
 
 export const unauthorized = (c: any) => c.json({ code: "UNAUTHORIZED", message: "Cần đăng nhập." }, 401);
+export const notFound = (c: any) => c.json({ code: "NOT_FOUND", message: "Không tìm thấy dữ liệu." }, 404);

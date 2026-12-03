@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Activity, ScreenId } from '../types';
 import { ASSET_IMAGES, formatNumberVnd, formatVnd } from '../data/seedData';
-import { QrCodeGraphic } from '../components/QrCodeGraphic';
+import { vietQrAccountNumber, vietQrImage, vietQrPayload } from '../vietqr';
 
 interface PublicViewScreenProps {
   activity: Activity;
@@ -32,8 +32,10 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
   onNavigate,
   onNotify,
 }) => {
+  const payer = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('payer') : null;
   const defaultMember =
-    activity.members.find((m) => m.initials.toUpperCase() === (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('payer')?.toUpperCase() : undefined)) ||
+    activity.members.find((m) => m.id === payer) ||
+    activity.members.find((m) => m.initials.toUpperCase() === payer?.toUpperCase()) ||
     activity.members.find((m) => m.paidStatus === 'unpaid') ||
     activity.members[1] ||
     activity.members[0];
@@ -70,44 +72,46 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
     );
   }
 
-  // Collect item-level breakdown for the selected member from activity.invoices
-  const memberBreakdownItems = activity.invoices.flatMap((inv) =>
-    inv.items
-      .filter((it) => it.participantIds.includes(selectedMember.id))
-      .map((it) => {
-        const count = Math.max(1, it.participantIds.length);
-        const share = Math.round(it.amount / count);
-        return {
-          id: `${inv.id}-${it.id}`,
-          invoiceCode: inv.code,
-          name: it.name,
-          totalAmount: it.amount,
-          participantCount: count,
-          share,
-          hasAlcohol: it.hasAlcohol,
-          icon: it.icon || inv.icon || 'receipt',
-        };
-      })
-  );
+  const memberBreakdownItems = activity.invoices.flatMap((inv) => {
+    const invoiceLine = { id: 'total', name: inv.title, amount: inv.amount, participantIds: inv.participantIds,
+      icon: inv.icon, hasAlcohol: false };
+    const items = inv.items.map((item) => ({ ...item, participantIds: item.participantIds.length ? item.participantIds : inv.participantIds }));
+    const consistent = inv.amount > 0 && items.every((item) => item.amount >= 0 && item.participantIds.length > 0)
+      && items.reduce((sum, item) => sum + item.amount, 0) === inv.amount;
+    return (consistent ? items : [invoiceLine]).flatMap((it) => {
+      const participants = [...it.participantIds].sort();
+      const memberIndex = participants.indexOf(selectedMember.id);
+      if (memberIndex < 0) return [];
+      const count = participants.length;
+      const share = Math.floor(it.amount / count) + (memberIndex < it.amount % count ? 1 : 0);
+      return {
+        id: `${inv.id}-${it.id}`,
+        invoiceCode: inv.code,
+        name: it.name,
+        totalAmount: it.amount,
+        participantCount: count,
+        share,
+        hasAlcohol: it.hasAlcohol,
+        icon: it.icon || inv.icon || 'receipt',
+      };
+    });
+  });
 
-  const rawOweAmount =
-    selectedMember.netBalance < 0 && selectedMember.paidStatus === 'unpaid'
-      ? Math.abs(selectedMember.netBalance)
-      : selectedMember.netBalance < 0
-      ? Math.abs(selectedMember.netBalance)
-      : 0;
+  const rawOweAmount = selectedMember.amountDue ?? 0;
+  const transferNote = `PM ${activity.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)} ${selectedMember.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`.toUpperCase();
+  const accountNumber = vietQrAccountNumber(activity.bankAccount);
+  const payload = activity.paymentReady && accountNumber && activity.bankHolder.trim() ? vietQrPayload({
+    bankName: activity.bankName, bankAccount: accountNumber, amount: rawOweAmount, memo: transferNote,
+  }) : null;
 
-  const transferNote = `${activity.title
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^A-Za-z0-9 ]/g, '')
-    .split(/\s+/)
-    .slice(0, 2)
-    .join(' ')
-    .toUpperCase()} ${selectedMember.name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase()}`;
+  const copyPaymentDetails = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onNotify(`Đã sao chép ${label}.`, 'content_copy', 'success');
+    } catch {
+      onNotify('Không thể sao chép tự động. Bạn có thể chọn văn bản để sao chép.', 'error', 'error');
+    }
+  };
 
   const progressRatio = Math.round(
     (activity.settledCount / Math.max(1, activity.totalMembers)) * 100
@@ -225,7 +229,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
               >
                 {activity.members.map((m) => {
                   const isActive = m.id === selectedMember.id;
-                  const oweVal = m.netBalance < 0 ? m.netBalance : 0;
+                  const oweVal = -(m.amountDue ?? 0);
                   return (
                     <button
                       key={m.id}
@@ -280,7 +284,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                       </span>
                       <span
                         className={`font-mono-num text-xs font-semibold mt-0.5 ${
-                          m.netBalance >= 0 ? 'text-[#059669]' : 'text-[#E11D48]'
+                          oweVal < 0 ? 'text-[#E11D48]' : 'text-[#059669]'
                         }`}
                       >
                         {m.netBalance > 0
@@ -302,7 +306,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                 <div className="bg-white rounded-xl shadow-lg p-4 md:p-6 flex flex-col gap-4 border border-[#E2E8F0]/60">
                   <div className="bg-[#F0FDF9] rounded-xl p-4 flex flex-col items-center justify-center text-center">
                     <span className="font-mono-num text-[11px] text-[#3f4946] uppercase tracking-wider">
-                      Số tiền của{' '}
+                      Còn phải trả của{' '}
                       <strong id="current-member-name" className="text-[#00463b]">
                         {selectedMember.name}
                       </strong>
@@ -314,7 +318,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                           rawOweAmount > 0 ? 'text-[#E11D48]' : 'text-[#059669]'
                         }`}
                       >
-                        {formatNumberVnd(rawOweAmount)}
+                        {selectedMember.amountDue === undefined ? '—' : formatNumberVnd(rawOweAmount)}
                       </span>
                       <span
                         className={`font-mono-num text-xl font-semibold ${
@@ -326,95 +330,41 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* VietQR Frame */}
-                  <div className="bg-white rounded-xl p-3 md:p-4 shadow-inner flex flex-col items-center border border-[#E2E8F0]">
-                    <div className="flex items-center justify-between w-full px-1 mb-2">
-                      <span className="font-mono-num text-[11px] text-[#00463b] font-bold flex items-center gap-1">
-                        <span className="material-symbols-outlined text-[16px]">
-                          account_balance
-                        </span>
-                        {activity.bankName}
-                      </span>
-                      <span className="font-mono-num text-[10px] text-[#3f4946] uppercase">
-                        Napas 247 QuickPay
-                      </span>
-                    </div>
-
-                    <div className="relative w-48 h-48 sm:w-52 sm:h-52 bg-white p-2 rounded-lg shadow-sm flex items-center justify-center">
-                      <QrCodeGraphic sizeClass="w-full h-full" />
-                    </div>
-
-                    <div className="w-full flex flex-col gap-2 mt-3 pt-3 border-t border-[#E2E8F0]/60">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-[#3f4946]">Chủ tài khoản:</span>
-                        <span className="font-semibold text-[#0b1c30] uppercase">
-                          {activity.bankHolder}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between bg-[#eff4ff] px-3 py-2 rounded-lg gap-2">
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-mono-num text-[10px] text-[#3f4946] uppercase">
-                            Số tài khoản {activity.bankName}
-                          </span>
-                          <span className="font-mono-num text-sm text-[#00463b] font-bold truncate">
-                            {activity.bankAccount}
-                          </span>
+                  {payload && accountNumber ? (
+                    <>
+                      <div className="flex flex-col items-center gap-3 rounded-xl border border-[#E2E8F0] bg-white p-4">
+                        <div className="flex w-full items-center justify-between gap-2 text-xs font-semibold text-[#00463b]">
+                          <span>{activity.bankName}</span>
+                          <span>VietQR NAPAS 247</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(activity.bankAccount);
-                            onNotify('Đã sao chép Số tài khoản!', 'content_copy', 'success');
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-white text-[#00463b] hover:bg-[#F0FDF9] shadow-sm flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[15px]">content_copy</span>
-                          <span>Chép STK</span>
-                        </button>
+                        <img src={vietQrImage(payload)} alt="Mã VietQR chuyển khoản quyết toán" width={208} height={208} className="h-48 w-48 sm:h-52 sm:w-52" />
+                        <p className="text-center text-xs text-[#545f73]">Quét mã bằng ứng dụng ngân hàng và kiểm tra tên người nhận, số tiền trước khi xác nhận.</p>
+                        <dl className="grid w-full gap-2 rounded-lg bg-[#eff4ff] p-3 text-sm">
+                          <div className="flex justify-between gap-3"><dt>Chủ tài khoản</dt><dd className="text-right font-semibold">{activity.bankHolder}</dd></div>
+                          <div className="flex justify-between gap-3"><dt>Số tài khoản</dt><dd className="select-all font-mono font-semibold">{accountNumber}</dd></div>
+                          <div className="flex justify-between gap-3"><dt>Nội dung chuyển khoản</dt><dd className="select-all text-right font-mono">{transferNote}</dd></div>
+                        </dl>
                       </div>
-
-                      <div className="flex items-center justify-between bg-[#eff4ff] px-3 py-2 rounded-lg gap-2">
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-mono-num text-[10px] text-[#3f4946] uppercase">
-                            Nội dung chuyển khoản
-                          </span>
-                          <span className="font-mono-num text-sm text-[#00463b] font-bold truncate">
-                            {transferNote}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(transferNote);
-                            onNotify('Đã sao chép Nội dung chuyển khoản!', 'content_copy', 'success');
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-white text-[#00463b] hover:bg-[#F0FDF9] shadow-sm flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[15px]">content_copy</span>
-                          <span>Chép ND</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(
-                        `${activity.bankName} ${activity.bankAccount} - ${formatVnd(rawOweAmount)} - ${transferNote}`
-                      );
-                      onNotify(
-                        `Đã sao chép lệnh chuyển ${formatVnd(rawOweAmount)} cho App Ngân Hàng!`,
-                        'check_circle',
-                        'success'
-                      );
-                    }}
-                    className="w-full min-h-[46px] py-3 px-4 rounded-lg bg-[#0d5f52] text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#00463b] transition-all shadow-md cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[20px]">open_in_new</span>
-                    <span>Mở App Ngân Hàng Tự Động Điền</span>
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => copyPaymentDetails(
+                          [activity.bankName, accountNumber, activity.bankHolder, formatVnd(rawOweAmount), transferNote].join('\n'),
+                          'thông tin chuyển khoản',
+                        )}
+                        className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-lg bg-[#0d5f52] px-4 py-3 text-sm font-semibold text-white shadow-md hover:bg-[#00463b]"
+                      >
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+                        Sao chép thông tin chuyển khoản
+                      </button>
+                    </>
+                  ) : (
+                    <p className="rounded-lg bg-[#F8FAFC] p-3 text-center text-sm text-[#545f73]">
+                      {selectedMember.amountDue === undefined ? 'Chưa tải được số tiền quyết toán.'
+                        : rawOweAmount <= 0 ? 'Thành viên không còn khoản phải trả.' : !activity.paymentReady
+                        ? 'Mã chuyển khoản sẽ hiện sau khi các hóa đơn được kiểm tra và duyệt.'
+                        : 'Người tổ chức cần lưu tài khoản nhận chuyển khoản hợp lệ để tạo mã VietQR.'}
+                    </p>
+                  )}
                 </div>
               </div>
 

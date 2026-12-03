@@ -1,0 +1,63 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub Actions deployment access for the PayMates aws branch
+
+Parameters:
+  PreviewCidr:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[0-9]{1,3}(\.[0-9]{1,3}){3}/(2[4-9]|3[0-2])'
+  AmplifyAppId:
+    Type: String
+    AllowedPattern: 'd[a-z0-9]+'
+
+Resources:
+  PreviewCidrParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /paymates/ci/preview-cidr
+      Type: String
+      Value: !Ref PreviewCidr
+
+  DeploymentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: PayMatesGitHubDeploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': 'repo:CaoKiet251@135248117/PayMates@1479514240:ref:refs/heads/aws'
+      Policies:
+        - PolicyName: DeployPayMates
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sts:AssumeRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-deploy-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-file-publishing-role-${AWS::AccountId}-${AWS::Region}
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-image-publishing-role-${AWS::AccountId}-${AWS::Region}
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/paymates/ci/preview-cidr
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/cdk-bootstrap/hnb659fds/version
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/PayMates/*
+              - Effect: Allow
+                Action:
+                  - amplify:StartJob
+                  - amplify:GetJob
+                Resource: !Sub arn:${AWS::Partition}:amplify:${AWS::Region}:${AWS::AccountId}:apps/${AmplifyAppId}/branches/aws/jobs/*
+
+Outputs:
+  RoleArn:
+    Value: !GetAtt DeploymentRole.Arn

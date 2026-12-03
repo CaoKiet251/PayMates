@@ -1,0 +1,18 @@
+version: 1
+applications:
+  - appRoot: apps/web
+    frontend:
+      buildPath: /
+      phases:
+        preBuild:
+          commands:
+            - nvm install 24
+            - npm ci --workspace @paymates/web --include-workspace-root=false
+        build:
+          commands:
+            - test -n "$NEXT_PUBLIC_API_BASE_URL"
+            - npm run build --workspace @paymates/web
+      artifacts:
+        baseDirectory: apps/web/.next
+        files:
+          - '**/*'

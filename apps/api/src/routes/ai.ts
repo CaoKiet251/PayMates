@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { AiProviderError, parseActivity, parseReceiptImage, parseReceiptText, splitItems, transcribeAudio } from "../ai/openai.js";
+import { AiProviderError, agentTurnInput, createRealtimeClientSecret, createTranscriptionSecret, parseAgentTurn, parseActivity, parseReceiptImage, parseReceiptText, splitItems, transcribeAudio } from "../ai/openai.js";
+import { assistantTurnInput, runAssistantTurn } from "../ai/assistant.js";
 import { getActor, readBody, unauthorized } from "./shared.js";
 
 export const aiRoutes = new Hono();
@@ -13,11 +14,18 @@ function aiError(c: any, error: unknown) {
 aiRoutes.post("/transcribe", async (c) => {
   if (!await getActor(c.req.raw)) return unauthorized(c);
   try {
-    const form = await c.req.raw.formData();
-    const input = form.get("audio");
+    const form = await c.req.raw.formData().catch(() => null);
+    const input = form?.get("audio");
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "audio là bắt buộc." }, 422);
-    return c.json(await transcribeAudio(input, String(form.get("language") || "vi")));
+    return c.json(await transcribeAudio(input, String(form?.get("language") || "vi")));
   } catch (error) { return aiError(c, error); }
+});
+
+aiRoutes.post("/realtime/client-secret", async (c) => {
+  const actor = await getActor(c.req.raw);
+  if (!actor) return unauthorized(c);
+  try { c.header("Cache-Control", "no-store"); return c.json(await createRealtimeClientSecret(actor.id)); }
+  catch (error) { return aiError(c, error); }
 });
 
 aiRoutes.post("/parse-activity", async (c) => {
@@ -37,7 +45,7 @@ aiRoutes.post("/parse-activity", async (c) => {
       ? draft.members.filter((member: any) => typeof member?.name === "string" && member.name.trim()).map((member: any) => ({ ...member, name: member.name.trim() }))
       : [];
     const warnings = Array.isArray(draft?.warnings) ? draft.warnings.filter((warning: unknown): warning is string => typeof warning === "string") : [];
-    if (members.length === 0) warnings.push("ChÆ°a xÃ¡c Ä‘á»‹nh Ä‘Æ°á»£c thÃ nh viÃªn.");
+    if (members.length === 0) warnings.push("Chưa xác định được thành viên.");
     return c.json({ ...draft, members, warnings });
   } catch (error) { return aiError(c, error); }
 });
@@ -45,10 +53,9 @@ aiRoutes.post("/parse-activity", async (c) => {
 aiRoutes.post("/ocr-receipt", async (c) => {
   if (!await getActor(c.req.raw)) return unauthorized(c);
   try {
-    const form = await c.req.raw.formData();
-    const input = form.get("image");
+    const form = await c.req.raw.formData().catch(() => null);
+    const input = form?.get("image");
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "image là bắt buộc." }, 422);
-    if (!input.type.startsWith("image/")) return c.json({ code: "VALIDATION_ERROR", message: "Chỉ hỗ trợ file ảnh." }, 422);
     return c.json(await parseReceiptImage(input));
   } catch (error) { return aiError(c, error); }
 });
@@ -71,5 +78,35 @@ aiRoutes.post("/split-items", async (c) => {
       return c.json({ code: "VALIDATION_ERROR", message: "instruction, items và members là bắt buộc." }, 422);
     }
     return c.json(await splitItems({ instruction: input.instruction, items: input.items, members: input.members }));
+  } catch (error) { return aiError(c, error); }
+});
+
+aiRoutes.post("/turn", async (c) => {
+  const actor = await getActor(c.req.raw);
+  if (!actor) return unauthorized(c);
+  const input = agentTurnInput.safeParse({ ...await readBody(c.req.raw), actorName: actor.displayName });
+  if (!input.success) return c.json({ code: "VALIDATION_ERROR", message: "Yêu cầu AI không hợp lệ." }, 422);
+  try {
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(19_000)]);
+    return c.json(await parseAgentTurn(input.data, signal));
+  } catch (error) { return aiError(c, error); }
+});
+
+aiRoutes.post("/assistant/turn", async (c) => {
+  const actor = await getActor(c.req.raw);
+  if (!actor) return unauthorized(c);
+  c.header("Cache-Control", "no-store");
+  const input = assistantTurnInput.safeParse(await readBody(c.req.raw));
+  if (!input.success) return c.json({ code: "VALIDATION_ERROR", message: "Lượt hội thoại không hợp lệ." }, 422);
+  try { return c.json(await runAssistantTurn(input.data, actor, c.req.raw.signal)); }
+  catch (error) { return aiError(c, error); }
+});
+
+aiRoutes.post("/realtime/transcription-secret", async (c) => {
+  const actor = await getActor(c.req.raw);
+  if (!actor) return unauthorized(c);
+  c.header("Cache-Control", "no-store");
+  try {
+    return c.json(await createTranscriptionSecret(actor.id));
   } catch (error) { return aiError(c, error); }
 });

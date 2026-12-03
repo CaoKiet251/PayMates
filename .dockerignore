@@ -5,6 +5,14 @@ dist
 .git
 .gitignore
 .env
+.env.*
+**/.env
+**/.env.*
+.aws
+.agents
+.codex
+cdk.out
+apps/api/src/generated
 *.log
 coverage
 document/*.docx

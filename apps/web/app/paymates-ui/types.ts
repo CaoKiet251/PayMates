@@ -14,9 +14,11 @@ export interface MemberSettlement {
   initials: string;
   phone: string;
   role?: 'organizer' | 'member';
+  active?: boolean;
   advancePaid: number;
   shouldPay: number;
   netBalance: number; // positive = receives money, negative = owes money
+  amountDue?: number;
   paidStatus: 'organizer' | 'paid' | 'unpaid' | 'settled';
   paidDate?: string;
   note?: string;
@@ -72,6 +74,9 @@ export interface Activity {
   progressPercent: number;
   aiNoticeTitle?: string;
   aiNoticeDesc?: string;
+  canSendZaloReminders?: boolean;
+  canManagePaymentAccount?: boolean;
+  paymentReady?: boolean;
   members: MemberSettlement[];
   invoices: Invoice[];
 }

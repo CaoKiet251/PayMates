@@ -8,6 +8,7 @@ interface InvoiceDetailScreenProps {
   activity: Activity;
   invoice: Invoice;
   onNavigate: (screen: ScreenId) => void;
+  onOpenAgent: () => void;
   onLogout: () => void;
   onToggleItemParticipant: (
     activityId: string,
@@ -23,6 +24,7 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
   activity,
   invoice,
   onNavigate,
+  onOpenAgent,
   onLogout,
   onToggleItemParticipant,
   onNotify,
@@ -72,6 +74,7 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
       activeTab="activities"
       userName={userName}
       onNavigate={onNavigate}
+      onOpenAgent={onOpenAgent}
       onLogout={onLogout}
       onNotify={(msg) => onNotify(msg)}
       breadcrumb={

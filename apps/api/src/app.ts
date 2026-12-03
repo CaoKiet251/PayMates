@@ -1,5 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { env } from "./config/env.js";
+import { Prisma } from "./generated/client.js";
 import { prisma } from "./lib/prisma.js";
 import {
   healthResponseSchema,
@@ -64,6 +67,14 @@ api.doc31("/openapi.json", {
 
 const app = new Hono();
 
+if (env.API_WEB_ORIGIN) {
+  app.use("/api/v1/*", cors({
+    origin: env.API_WEB_ORIGIN,
+    allowHeaders: ["Authorization", "Content-Type"],
+    allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+    maxAge: 600
+  }));
+}
 app.route("/api/v1", api);
 
 app.get("/", (c) =>
@@ -78,6 +89,9 @@ app.get("/", (c) =>
 app.notFound((c) => c.json({ code: "NOT_FOUND", message: "Route not found" }, 404));
 
 app.onError((error, c) => {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+    return c.json({ code: "NOT_FOUND", message: "Không tìm thấy dữ liệu." }, 404);
+  }
   console.error(error);
   return c.json({ code: "INTERNAL_SERVER_ERROR", message: "Internal server error" }, 500);
 });

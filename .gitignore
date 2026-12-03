@@ -4,6 +4,7 @@ node_modules/
 .pnpm-bin/
 .next/
 dist/
+cdk.out/
 *.tsbuildinfo
 prisma/generated/
 apps/api/prisma/generated/
