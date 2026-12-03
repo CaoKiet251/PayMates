@@ -32,15 +32,6 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ userName, breadcrumb, 
         </button>
         <div className="flex min-w-0 items-center gap-4">
           {breadcrumb && <div className="hidden max-w-[45vw] truncate text-xs text-[#64748b] md:block">{breadcrumb}</div>}
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            onClick={onOpenAgent}
-            className="hidden min-h-10 shrink-0 items-center gap-1 rounded-lg bg-[#e4f3ee] px-2.5 text-sm font-semibold text-[#00463b] hover:bg-[#d0e9df] md:flex"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">auto_awesome</span>
-            Trợ lý AI
-          </button>
           <div ref={profileRef} className="relative">
             <button type="button" onClick={() => setProfileOpen((value) => !value)} aria-expanded={profileOpen} className="flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-[#F0FDF9]">
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#00463b] text-xs font-bold text-white">{initials}</div>
