@@ -1,10 +1,14 @@
 import { Activity, SavedGroup, SavedIdentity } from '../types';
+import authBackdrop from '../assets/images/paymates_ledger_bg_1796099174635.jpg';
+import receiptLauTaoNgo from '../assets/images/receipt_lau_tao_ngo_1796099176462.jpg';
+import receiptHomestay from '../assets/images/receipt_homestay_dalat_1796099176083.jpg';
+import receiptCafeLululola from '../assets/images/receipt_cafe_lululola_1796099177282.jpg';
 
 export const ASSET_IMAGES = {
-  authBackdrop: '/src/assets/images/paymates_ledger_bg_1796099174635.jpg',
-  receiptLauTaoNgo: '/src/assets/images/receipt_lau_tao_ngo_1796099176462.jpg',
-  receiptHomestay: '/src/assets/images/receipt_homestay_dalat_1796099176083.jpg',
-  receiptCafeLululola: '/src/assets/images/receipt_cafe_lululola_1796099177282.jpg',
+  authBackdrop: authBackdrop.src,
+  receiptLauTaoNgo: receiptLauTaoNgo.src,
+  receiptHomestay: receiptHomestay.src,
+  receiptCafeLululola: receiptCafeLululola.src,
 };
 
 export function formatVnd(amount: number): string {

@@ -5,6 +5,18 @@ import { zaloGroupView } from "./zalo-groups.js";
 
 export const activityRoutes = new Hono();
 
+function optionalDate(value: unknown) {
+  const raw = asString(value);
+  if (!raw || /^(invalid date|null|undefined)$/i.test(raw)) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function hasInvalidDate(value: unknown) {
+  const raw = asString(value);
+  return Boolean(raw && !/^(invalid date|null|undefined)$/i.test(raw) && !optionalDate(raw));
+}
+
 activityRoutes.get("/", async (c) => {
   const actor = await getActor(c.req.raw); if (!actor) return unauthorized(c);
   const activities = await prisma.activity.findMany({ where: activityAccess(actor.id), include: { organizer: true, members: { include: { person: true } }, receipts: true }, orderBy: { createdAt: "desc" } });
@@ -18,6 +30,8 @@ activityRoutes.post("/", async (c) => {
   const receipts = Array.isArray(input.receipts) ? input.receipts : [];
   const memberIds = Array.from(new Set([actor.id, ...personIds]));
   const groupId = asString(input.groupId);
+  const startsAt = optionalDate(input.startsAt);
+  if (hasInvalidDate(input.startsAt)) return c.json({ code: "VALIDATION_ERROR", message: "Thời gian bắt đầu không hợp lệ." }, 422);
   if (groupId && !await prisma.savedGroup.findUnique({ where: { id: groupId, ownerPersonId: actor.id }, select: { id: true } })) return notFound(c);
   const people = await prisma.person.findMany({ where: { ...workspacePeople(actor.id), id: { in: memberIds } }, select: { id: true } });
   if (people.length !== memberIds.length) return c.json({ code: "VALIDATION_ERROR", message: "Một hoặc nhiều thành viên không tồn tại." }, 422);
@@ -27,13 +41,14 @@ activityRoutes.post("/", async (c) => {
     const itemParticipantIds = Array.isArray(receipt?.items) ? receipt.items.flatMap((item: any) => Array.isArray(item?.participantIds) ? item.participantIds : []) : [];
     if (!memberIds.includes(payerId) || [...participantIds, ...itemParticipantIds].some((id) => !memberIds.includes(id))) return c.json({ code: "VALIDATION_ERROR", message: "Payer và participant phải là thành viên của activity." }, 422);
     if (Number(receipt?.amount) <= 0 || !asString(receipt?.title)) return c.json({ code: "VALIDATION_ERROR", message: "Hóa đơn cần có tên và số tiền hợp lệ." }, 422);
+    if (hasInvalidDate(receipt?.purchasedAt)) return c.json({ code: "VALIDATION_ERROR", message: "Ngày hóa đơn không hợp lệ." }, 422);
   }
   const activity = await prisma.$transaction(async (tx: any) => {
-    const created = await tx.activity.create({ data: { organizerPersonId: actor.id, savedGroupId: groupId || null, title: asString(input.title, "Hoạt động mới"), description: asString(input.description) || null, startsAt: input.startsAt ? new Date(asString(input.startsAt)) : null, status: "ACTIVE", bankName: asString(input.bankName) || null, bankAccount: asString(input.bankAccount) || null, bankHolder: asString(input.bankHolder) || null, members: { create: [{ personId: actor.id, role: "ORGANIZER" }, ...personIds.filter((id) => id !== actor.id).map((personId) => ({ personId, role: "MEMBER" }))] } } });
+    const created = await tx.activity.create({ data: { organizerPersonId: actor.id, savedGroupId: groupId || null, title: asString(input.title, "Hoạt động mới"), description: asString(input.description) || null, startsAt, status: "ACTIVE", bankName: asString(input.bankName) || null, bankAccount: asString(input.bankAccount) || null, bankHolder: asString(input.bankHolder) || null, members: { create: [{ personId: actor.id, role: "ORGANIZER" }, ...personIds.filter((id) => id !== actor.id).map((personId) => ({ personId, role: "MEMBER" }))] } } });
     for (const [index, receipt] of (receipts as any[]).entries()) {
       const participantIds = Array.isArray(receipt.participantIds) && receipt.participantIds.length > 0 ? receipt.participantIds : memberIds;
       const items = Array.isArray(receipt.items) ? receipt.items : [];
-      await tx.receipt.create({ data: { activityId: created.id, payerId: asString(receipt.payerId) || actor.id, code: asString(receipt.code) || `HD #${index + 1}`, title: asString(receipt.title), merchantName: asString(receipt.merchantName) || null, amount: Math.round(Number(receipt.amount)), status: asString(receipt.status, "APPROVED").toUpperCase(), imageUrl: asString(receipt.imageUrl) || null, note: asString(receipt.note) || null, purchasedAt: receipt.purchasedAt ? new Date(asString(receipt.purchasedAt)) : null, participants: { create: participantIds.map((personId: string) => ({ personId })) }, items: { create: items.map((item: any) => { const itemParticipantIds = Array.isArray(item.participantIds) && item.participantIds.length > 0 ? item.participantIds : participantIds; return { name: asString(item.name, "Món chưa đặt tên"), amount: Math.round(Number(item.amount) || 0), participants: { create: itemParticipantIds.map((personId: string) => ({ personId })) } }; }) } } });
+      await tx.receipt.create({ data: { activityId: created.id, payerId: asString(receipt.payerId) || actor.id, code: asString(receipt.code) || `HD #${index + 1}`, title: asString(receipt.title), merchantName: asString(receipt.merchantName) || null, amount: Math.round(Number(receipt.amount)), status: asString(receipt.status, "APPROVED").toUpperCase(), imageUrl: asString(receipt.imageUrl) || null, note: asString(receipt.note) || null, purchasedAt: optionalDate(receipt.purchasedAt), participants: { create: participantIds.map((personId: string) => ({ personId })) }, items: { create: items.map((item: any) => { const itemParticipantIds = Array.isArray(item.participantIds) && item.participantIds.length > 0 ? item.participantIds : participantIds; return { name: asString(item.name, "Món chưa đặt tên"), amount: Math.round(Number(item.amount) || 0), participants: { create: itemParticipantIds.map((personId: string) => ({ personId })) } }; }) } } });
     }
     return tx.activity.findUnique({ where: { id: created.id }, include: { organizer: true, members: { include: { person: true } }, receipts: true } });
   });

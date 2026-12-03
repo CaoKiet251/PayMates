@@ -4,6 +4,7 @@ interface ProviderRequest {
   url: string;
   contentType: string | null;
   authorization: string | null;
+  safetyIdentifier?: string | null;
   body: string;
   binary: boolean;
 }
@@ -25,6 +26,7 @@ export async function integrationFetch(url: string, init: RequestInit): Promise<
     url,
     contentType: request.headers.get("content-type"),
     authorization: request.headers.get("authorization"),
+    safetyIdentifier: request.headers.get("openai-safety-identifier"),
     body: binary ? Buffer.from(await request.arrayBuffer()).toString("base64") : await request.text(),
     binary
   };
@@ -43,7 +45,7 @@ export async function handler(request: ProviderRequest): Promise<ProviderRespons
     throw new Error("Invalid integration destination");
   }
   const openai = url.origin === "https://api.openai.com" &&
-    ["/v1/responses", "/v1/audio/transcriptions"].includes(url.pathname);
+    ["/v1/responses", "/v1/audio/transcriptions", "/v1/realtime/client_secrets"].includes(url.pathname);
   const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/sendMessage$/.test(url.pathname);
   if (!openai && !zalo) {
     throw new Error("Unsupported integration destination");
@@ -53,6 +55,7 @@ export async function handler(request: ProviderRequest): Promise<ProviderRespons
     const headers = new Headers();
     if (request.contentType) headers.set("content-type", request.contentType);
     if (request.authorization) headers.set("authorization", request.authorization);
+    if (request.safetyIdentifier) headers.set("openai-safety-identifier", request.safetyIdentifier);
     const response = await fetch(url, {
       method: "POST",
       headers,

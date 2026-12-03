@@ -89,6 +89,9 @@ export const paymatesApi = {
     form.append("language", "vi");
     return request<{ transcript: string; language: string }>("/ai/transcribe", { method: "POST", body: form });
   },
+  realtimeClientSecret() {
+    return request<{ clientSecret: string; expiresAt: number | null; model: string }>("/ai/realtime/client-secret", { method: "POST", body: "{}" });
+  },
   parseActivity(input: { prompt: string; groupId?: string; selectedMemberNames?: string[] }) {
     return request<ApiActivityDraft>("/ai/parse-activity", { method: "POST", body: JSON.stringify(input) });
   },

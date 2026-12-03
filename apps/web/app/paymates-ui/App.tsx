@@ -25,10 +25,14 @@ import { InvoiceDetailScreen } from './screens/InvoiceDetailScreen';
 import { GroupsScreen } from './screens/GroupsScreen';
 import { PublicViewScreen } from './screens/PublicViewScreen';
 import { AiCreateActivityModal } from './components/AiCreateActivityModal';
+import { AiVoiceCreateActivityScreen } from './components/AiVoiceCreateActivityScreen';
+import { AiVoiceWorkflowScreen } from './components/AiVoiceWorkflowScreen';
+import { AiInvoiceDraft, ActivityVoiceDraft, ActivityVoiceDraftPatch, ActivityVoiceWorkflowDraft, ActivityVoiceWorkflowDraftPatch, EMPTY_ACTIVITY_VOICE_DRAFT } from './agent/activityDraft';
 import { OcrAddInvoiceModal } from './components/OcrAddInvoiceModal';
 import { VietQrModal } from './components/VietQrModal';
 import { BootSkeleton } from './components/PageSkeletons';
 import { paymatesApi, ApiActivityDetail, ApiGroup, ApiPerson, ApiSummary, ApiError } from './api';
+import { AiAgentDock } from './agent/AiAgentDock';
 
 type ActivityTab = 'members' | 'invoices';
 type GroupsTab = 'groups' | 'identities';
@@ -251,6 +255,11 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   // Global Modals
   const [aiCreateOpen, setAiCreateOpen] = useState(false);
   const [aiCreatePrompt, setAiCreatePrompt] = useState('');
+  const [voiceCreateOpen, setVoiceCreateOpen] = useState(false);
+  const [voiceActivityDraft, setVoiceActivityDraft] = useState<ActivityVoiceDraft>(EMPTY_ACTIVITY_VOICE_DRAFT);
+  const [voiceWorkflowOpen, setVoiceWorkflowOpen] = useState(false);
+  const [voiceWorkflowDraft, setVoiceWorkflowDraft] = useState<ActivityVoiceWorkflowDraft | null>(null);
+  const [aiInvoiceDraft, setAiInvoiceDraft] = useState<AiInvoiceDraft | null>(null);
 
   const [ocrOpen, setOcrOpen] = useState(false);
   const [ocrInitialFile, setOcrInitialFile] = useState<File | null>(null);
@@ -707,8 +716,133 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
 
   const targetActivity = activities.find((a) => a.id === ocrTargetActivityId) || currentActivity;
 
+  const handleAgentAction = async ({ action, payload }: { action: string; payload: Record<string, unknown> }) => {
+    const normalizedAction = action.trim().toLowerCase().replace(/[-\s]+/g, '_');
+    if (normalizedAction === 'create_activity') {
+      applyVoiceActivityDraftPatch({ phase: 'submitting', error: undefined });
+    }
+    if (normalizedAction === 'create_activity') {
+      const title = String(payload.title || payload.name || '').trim();
+      if (!title) throw new Error('Thiếu tên hoạt động để tạo mới.');
+      const rawMembers = Array.isArray(payload.members) ? payload.members : Array.isArray(payload.memberNames) ? payload.memberNames : [];
+      const personIds = Array.isArray(payload.personIds) ? payload.personIds.filter((value): value is string => typeof value === 'string' && Boolean(value.trim())) : [];
+      for (const member of rawMembers) {
+        const memberName = typeof member === 'string' ? member.trim() : String((member as { name?: unknown })?.name || '').trim();
+        if (!memberName) continue;
+        const existing = savedIdentities.find((person) => person.name.toLowerCase() === memberName.toLowerCase());
+        if (existing) personIds.push(existing.id);
+        else personIds.push((await paymatesApi.createPerson({ displayName: memberName })).id);
+      }
+      await paymatesApi.createActivity({ title, description: String(payload.description || ''), groupId: typeof payload.groupId === 'string' ? payload.groupId : undefined, personIds: Array.from(new Set(personIds)), startsAt: typeof payload.startsAt === 'string' ? payload.startsAt : undefined, receipts: Array.isArray(payload.receipts) ? payload.receipts : undefined, clientRequestId: crypto.randomUUID() });
+      applyVoiceActivityDraftPatch({ phase: 'success', error: undefined });
+      setVoiceCreateOpen(false);
+      setVoiceActivityDraft({ ...EMPTY_ACTIVITY_VOICE_DRAFT });
+    } else if (normalizedAction === 'update_activity') {
+      const activityId = String(payload.activityId || selectedActivityId || '');
+      if (!activityId) throw new Error('Chưa xác định được hoạt động cần cập nhật.');
+      const update = { ...payload };
+      delete update.activityId;
+      await paymatesApi.updateActivity(activityId, update);
+    } else if (['create_invoice', 'add_invoice', 'add_receipt', 'create_receipt'].includes(normalizedAction)) {
+      const activityId = String(payload.activityId || selectedActivityId || '');
+      if (!activityId) throw new Error('Chưa xác định được hoạt động để thêm hóa đơn.');
+      await paymatesApi.createReceipt(activityId, payload);
+    } else if (['split_invoice', 'split_receipt', 'apply_split'].includes(normalizedAction)) {
+      const invoiceId = String(payload.invoiceId || '');
+      if (!invoiceId) throw new Error('Chưa xác định được hóa đơn cần chia.');
+      const invoice = activities.flatMap((activity) => activity.invoices || []).find((item) => item.id === invoiceId);
+      const allocations = Array.isArray(payload.allocations) ? payload.allocations : [];
+      if (!invoice || allocations.length === 0) throw new Error('Thiếu dữ liệu phân bổ món trong hóa đơn.');
+      const items = invoice.items.map((item) => {
+        const allocation = allocations.find((entry: any) => entry?.itemId === item.id);
+        return { name: item.name, amount: item.amount, participantIds: Array.isArray(allocation?.participantIds) ? allocation.participantIds : item.participantIds };
+      });
+      await paymatesApi.updateReceipt(invoiceId, { participantIds: Array.from(new Set(items.flatMap((item) => item.participantIds))), items });
+    } else if (['update_invoice', 'update_receipt', 'resolve_clarification'].includes(normalizedAction)) {
+      const invoiceId = String(payload.invoiceId || '');
+      if (!invoiceId) throw new Error('Chưa xác định được hóa đơn cần cập nhật.');
+      await paymatesApi.updateReceipt(invoiceId, payload);
+    } else if (['mark_paid', 'settle', 'settlement', 'confirm_payment'].includes(normalizedAction)) {
+      const activityId = String(payload.activityId || selectedActivityId || '');
+      const memberId = String(payload.memberId || payload.debtorId || '');
+      if (!activityId || !memberId) throw new Error('Thiếu activityId hoặc memberId để quyết toán.');
+      await handleMarkMemberPaid(activityId, memberId);
+    } else if (['send_reminder', 'send_payment_reminder', 'remind_payment'].includes(normalizedAction)) {
+      const activityId = String(payload.activityId || selectedActivityId || '');
+      const memberId = String(payload.memberId || payload.debtorId || '');
+      if (!activityId || !memberId) throw new Error('Thiếu activityId hoặc memberId để gửi nhắc thanh toán.');
+      await handleSendZaloReminder(activityId, memberId, String(payload.text || 'Bạn vui lòng hoàn tất thanh toán trên PayMates nhé.'));
+    } else {
+      throw new Error(`AI chưa được cấp quyền thực hiện thao tác: ${action}.`);
+    }
+    await loadWorkspace();
+    setVoiceWorkflowOpen(false);
+    setVoiceWorkflowDraft(null);
+    notify('Đã thực hiện thao tác sau khi bạn xác nhận.', 'check_circle', 'success');
+    return { ok: true };
+  };
+
+  const applyVoiceActivityDraftPatch = (patch: ActivityVoiceDraftPatch) => {
+    setVoiceActivityDraft((current) => {
+      const next = patch.reset ? { ...EMPTY_ACTIVITY_VOICE_DRAFT } : { ...current };
+      if (patch.title !== undefined) next.title = patch.title || '';
+      if (patch.description !== undefined) next.description = patch.description || '';
+      if (patch.startsAt !== undefined) next.startsAt = patch.startsAt;
+      if (patch.members !== undefined) next.members = patch.members;
+      if (patch.receipts !== undefined) next.receipts = patch.receipts;
+      if (patch.transcript !== undefined) next.transcript = patch.transcript;
+      if (patch.phase !== undefined) next.phase = patch.phase;
+      if (patch.error !== undefined) next.error = patch.error;
+      next.missing = patch.missing || [
+        !next.title ? 'Tên hoạt động' : '',
+        next.members.length === 0 ? 'Thành viên' : '',
+      ].filter(Boolean);
+      return next;
+    });
+  };
+
+  const applyVoiceWorkflowDraftPatch = (patch: ActivityVoiceWorkflowDraftPatch) => {
+    setVoiceWorkflowDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        ...patch,
+        surface: patch.surface || current.surface,
+        fields: patch.fields || current.fields,
+        missing: patch.missing || current.missing,
+        phase: patch.phase || current.phase,
+      };
+    });
+  };
+
+  const handleVoiceActivityClose = () => {
+    setVoiceCreateOpen(false);
+    setVoiceActivityDraft({ ...EMPTY_ACTIVITY_VOICE_DRAFT });
+  };
+
+  const handleVoiceWorkflowClose = () => {
+    setVoiceWorkflowOpen(false);
+    setVoiceWorkflowDraft(null);
+  };
+
+  const handleAgentOpenSurface = (surface: string, activityId?: string | null, invoiceId?: string | null) => {
+    if (activityId) setSelectedActivityId(activityId);
+    if (invoiceId) setSelectedInvoiceId(invoiceId);
+    if (surface === 'create_activity') { setScreen('overview'); setAiCreateOpen(false); setVoiceWorkflowOpen(false); setVoiceWorkflowDraft(null); setVoiceActivityDraft({ ...EMPTY_ACTIVITY_VOICE_DRAFT }); setVoiceCreateOpen(true); return; }
+    if (surface !== 'groups' && surface !== 'create_activity') {
+      const labels: Record<string, string> = { update_activity: 'Cập nhật hoạt động', add_invoice: 'Thêm hóa đơn', update_invoice: 'Cập nhật hóa đơn', split_invoice: 'Chia hóa đơn', resolve_clarification: 'Làm rõ phân bổ', settlement: 'Quyết toán', send_reminder: 'Nhắc thanh toán' };
+      setVoiceWorkflowDraft({ surface: surface as ActivityVoiceWorkflowDraft['surface'], title: labels[surface] || 'PayMates AI', fields: [], missing: [], transcript: '', phase: 'collecting' });
+      setVoiceWorkflowOpen(true);
+    }
+    if (surface === 'add_invoice') { setAiInvoiceDraft(null); if (activityId) setOcrTargetActivityId(activityId); setScreen('activity-detail'); setOcrOpen(true); return; }
+    if (surface === 'groups') { setScreen('groups'); return; }
+    if (surface === 'settlement') setScreen('activity-detail');
+    if (surface === 'update_invoice') setScreen('invoice-detail');
+  };
+
   return (
     <>
+      {screen !== 'auth' && screen !== 'public-view' && !isRestoringSession && <AiAgentDock context={{ screen, activities, groups: savedGroups, identities: savedIdentities, selectedActivityId, selectedInvoiceId, invoiceDraft: aiInvoiceDraft }} userName={userName} onOpenSurface={handleAgentOpenSurface} onExecuteAction={handleAgentAction} onActivityDraftPatch={applyVoiceActivityDraftPatch} onActivityDraftTranscript={(transcript) => voiceCreateOpen ? applyVoiceActivityDraftPatch({ transcript }) : applyVoiceWorkflowDraftPatch({ transcript })} onWorkflowDraftPatch={applyVoiceWorkflowDraftPatch} />}
       {screen === 'auth' && (
         <AuthScreen
           onLoginSuccess={async (name, credentials) => {
@@ -730,7 +864,10 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
         />
       )}
 
-      {screen === 'overview' && (
+      {screen === 'overview' && voiceCreateOpen && <AiVoiceCreateActivityScreen draft={voiceActivityDraft} userName={userName} onClose={handleVoiceActivityClose} />}
+      {voiceWorkflowOpen && voiceWorkflowDraft && <AiVoiceWorkflowScreen draft={voiceWorkflowDraft} onClose={handleVoiceWorkflowClose} />}
+
+      {screen === 'overview' && !voiceCreateOpen && (
         <OverviewScreen
           userName={userName}
           activities={activities}
@@ -905,12 +1042,26 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
         onClose={() => {
           setOcrOpen(false);
           setOcrInitialFile(null);
+          setAiInvoiceDraft(null);
         }}
         members={targetActivity.members}
         initialFile={ocrInitialFile}
         nextCodeNumber={targetActivity.invoices.length + 1}
         onSaveInvoice={handleSaveInvoice}
         onNotify={notify}
+        onDraftReady={(draft) => {
+          setAiInvoiceDraft({ ...draft, activityId: ocrTargetActivityId, version: Date.now() });
+          applyVoiceWorkflowDraftPatch({
+            fields: [
+              { label: 'Tên hóa đơn', value: draft.title },
+              { label: 'Cửa hàng', value: draft.merchantName || 'Chưa có' },
+              { label: 'Tổng tiền', value: `${draft.amount.toLocaleString('vi-VN')} ₫` },
+              { label: 'Số món', value: String(draft.items.length) },
+            ],
+            missing: [],
+            phase: 'processing',
+          });
+        }}
       />}
 
       {/* Global VietQR Modal */}
