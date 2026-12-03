@@ -5,6 +5,7 @@ import { Prisma } from "../generated/client.js";
 import { isValidZaloWebhook, isZaloLinkConfigured, readZaloLinkCommand, sendZaloMessage, ZaloBotError } from "../integrations/zalo.js";
 import { prisma } from "../lib/prisma.js";
 import { asString, getActor, hashToken, notFound, readBody, unauthorized, workspacePeople } from "./shared.js";
+import { activitySummary, settlementNotReady } from "./settlements.js";
 import { linkZaloGroup, zaloGroupRoutes } from "./zalo-groups.js";
 
 export const zaloRoutes = new Hono();
@@ -90,6 +91,8 @@ zaloRoutes.post("/send-reminder", async (c) => {
   const member = activity?.members[0]?.person;
   if (!member) return notFound(c);
   if (!member.zaloChatId) return c.json({ code: "ZALO_NOT_LINKED", message: "Thành viên chưa liên kết Zalo Bot." }, 422);
+
+  if (!(await activitySummary(activityId.data, actor.id))?.paymentReady) return settlementNotReady(c);
 
   try {
     const result = await sendZaloMessage(member.zaloChatId, text);

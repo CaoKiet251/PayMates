@@ -46,7 +46,7 @@ export async function handler(request: ProviderRequest): Promise<ProviderRespons
   }
   const openai = url.origin === "https://api.openai.com" &&
     ["/v1/responses", "/v1/audio/transcriptions", "/v1/realtime/client_secrets"].includes(url.pathname);
-  const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/sendMessage$/.test(url.pathname);
+  const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/(?:sendMessage|sendPhoto)$/.test(url.pathname);
   if (!openai && !zalo) {
     throw new Error("Unsupported integration destination");
   }

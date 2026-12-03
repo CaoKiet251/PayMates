@@ -11,8 +11,7 @@ interface OverviewScreenProps {
   onOpenAgent: () => void;
   onLogout: () => void;
   onOpenActivityDetail: (activityId: string) => void;
-  onOpenAiCreate: () => void;
-  onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
+  onCreateActivity: () => void;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
@@ -25,8 +24,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
   onOpenAgent,
   onLogout,
   onOpenActivityDetail,
-  onOpenAiCreate,
-  onOpenVietQr,
+  onCreateActivity,
   onNotify,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -120,14 +118,14 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
           </div>
           <div className="flex items-center z-10 w-full sm:w-auto">
             <button
-              id="btn-create-activity-ai"
+              id="btn-create-activity"
               type="button"
               aria-haspopup="dialog"
-              onClick={() => onOpenAiCreate()}
+              onClick={onCreateActivity}
               className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#00463b] hover:bg-[#083E36] text-white font-semibold text-[14px] shadow-md hover:shadow-lg transition-all active:scale-[0.98] cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
-              <span>Tạo hoạt động mới với AI</span>
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">add</span>
+              <span>Tạo hoạt động</span>
             </button>
           </div>
         </section>
@@ -144,16 +142,8 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm kiếm hoạt động..."
-              className="w-full pl-10 pr-10 py-2.5 bg-[#eff4ff] rounded-lg text-[#0F172A] text-[14px] focus:bg-white focus:ring-2 focus:ring-[#00463b]/20 transition-all placeholder:text-[#545f73] focus:outline-none"
+              className="w-full pl-10 pr-4 py-2.5 bg-[#eff4ff] rounded-lg text-[#0F172A] text-[14px] focus:bg-white focus:ring-2 focus:ring-[#00463b]/20 transition-all placeholder:text-[#545f73] focus:outline-none"
             />
-            <button
-              type="button"
-              onClick={onOpenAiCreate}
-              aria-label="Mở trợ lý tạo hoạt động"
-              title="Mở trợ lý tạo hoạt động"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#545f73] hover:text-[#00463b] hover:bg-[#e5eeff] transition-colors cursor-pointer"
-            >
-            </button>
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
@@ -400,7 +390,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
               </span>
               <p className="font-semibold text-[#0F172A]">Không tìm thấy hoạt động phù hợp</p>
               <p className="text-xs text-[#545f73] mt-1">
-                Thử đổi từ khóa tìm kiếm hoặc tạo hoạt động mới với Trợ lý AI.
+                Thử đổi từ khóa tìm kiếm hoặc tạo hoạt động mới.
               </p>
             </div>
           )}
@@ -471,7 +461,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
               </div>
 
               {/* Quick VietQR Block */}
-              <div className="p-4 rounded-xl bg-[#eff4ff] flex flex-col gap-2.5">
+              {drawerActivity.paymentReady && drawerActivity.bankAccount && <div className="p-4 rounded-xl bg-[#eff4ff] flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[13px] text-[#0F172A] flex items-center gap-1.5">
                     <span className="material-symbols-outlined text-[18px] text-[#00463b]">
@@ -487,19 +477,13 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                   Mỗi thành viên quét mã sẽ tự động điền đúng số tiền còn thiếu và nội dung đối soát.
                 </p>
                 <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenVietQr(
-                        formatVnd(drawerActivity.needToRecover),
-                        `${drawerActivity.title} (${drawerActivity.groupName})`
-                      )
-                    }
-                    className="flex-1 py-2 px-3 rounded-lg bg-[#00463b] hover:bg-[#083E36] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  <a
+                    href={drawerActivity.shareSlug}
+                    className="flex-1 py-2 px-3 rounded-lg bg-[#00463b] hover:bg-[#083E36] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5"
                   >
-                    <span className="material-symbols-outlined text-[16px]">qr_code</span>
-                    Mở mã VietQR
-                  </button>
+                    <span aria-hidden="true" className="material-symbols-outlined text-[16px]">qr_code</span>
+                    Mở trang đối soát
+                  </a>
                   <button
                     type="button"
                     onClick={() => {
@@ -513,7 +497,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                     Chép link
                   </button>
                 </div>
-              </div>
+              </div>}
 
               {/* Member Obligations */}
               <div className="flex flex-col gap-2.5">
@@ -538,7 +522,7 @@ export const OverviewScreen: React.FC<OverviewScreenProps> = ({
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        {m.paidStatus === 'unpaid' ? (
+                        {drawerActivity.paymentReady && m.paidStatus === 'unpaid' ? (
                           <button
                             type="button"
                             onClick={() =>

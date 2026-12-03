@@ -18,17 +18,25 @@ export class ZaloBotError extends Error {
   }
 }
 
-export async function sendZaloMessage(chatId: string, text: string) {
+export function sendZaloMessage(chatId: string, text: string) {
+  return sendZalo("sendMessage", { chat_id: chatId, text }, text);
+}
+
+export function sendZaloPhoto(chatId: string, photo: string, caption: string) {
+  return sendZalo("sendPhoto", { chat_id: chatId, photo, caption }, caption);
+}
+
+async function sendZalo(method: "sendMessage" | "sendPhoto", body: Record<string, string>, text: string) {
   const token = botToken();
   if (!token) throw new ZaloBotError("Zalo Bot chưa được cấu hình ZALO_BOT_TOKEN.", 503);
   if (text.trim().length === 0 || text.length > 2000) {
     throw new ZaloBotError("Nội dung Zalo phải dài từ 1 đến 2000 ký tự.", 422);
   }
 
-  const response = await integrationFetch(`${ZALO_API_BASE}${token}/sendMessage`, {
+  const response = await integrationFetch(`${ZALO_API_BASE}${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text }),
+    body: JSON.stringify(body),
     redirect: "error",
     signal: AbortSignal.timeout(20_000),
   });

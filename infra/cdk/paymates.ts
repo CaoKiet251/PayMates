@@ -3,6 +3,7 @@ import {
   App, ArnFormat, CfnOutput, CfnParameter, CustomResource, Duration, RemovalPolicy, SecretValue,
   Stack, aws_amplify as amplify, aws_apigateway as apigateway, aws_ec2 as ec2,
   aws_ecr_assets as ecr, aws_iam as iam, aws_lambda as lambda, aws_logs as logs,
+  aws_events as events, aws_events_targets as targets, aws_lambda_event_sources as eventSources, aws_sqs as sqs,
   aws_rds as rds, aws_s3 as s3, aws_secretsmanager as secretsmanager, custom_resources as cr
 } from "aws-cdk-lib";
 
@@ -54,6 +55,10 @@ const invokeEndpoint = vpc.addInterfaceEndpoint("LambdaEndpoint", {
   ...endpointOptions, service: ec2.InterfaceVpcEndpointAwsService.LAMBDA
 });
 
+const queueEndpoint = vpc.addInterfaceEndpoint("SqsEndpoint", { ...endpointOptions, service: ec2.InterfaceVpcEndpointAwsService.SQS });
+const documentsEndpoint = vpc.addGatewayEndpoint("DocumentsS3Endpoint", { service: ec2.GatewayVpcEndpointAwsService.S3, subnets: [applicationSubnets] });
+functionSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS to AWS services routed by isolated subnets");
+
 const databaseName = "paymates";
 const databaseSecret = new rds.DatabaseSecret(stack, "DatabaseCredentials", { username: "paymates_admin" });
 databaseSecret.applyRemovalPolicy(RemovalPolicy.RETAIN);
@@ -99,6 +104,12 @@ const documents = new s3.Bucket(stack, "Documents", {
   enforceSSL: true,
   versioned: true,
   removalPolicy: RemovalPolicy.RETAIN
+});
+
+documents.addLifecycleRule({
+  prefix: "payment-qr/",
+  expiration: Duration.days(1),
+  noncurrentVersionExpiration: Duration.days(1),
 });
 
 const amplifyRole = new iam.Role(stack, "AmplifyServiceRole", {
@@ -184,16 +195,25 @@ const integrationFn = new lambda.DockerImageFunction(stack, "IntegrationEgress",
   logGroup: new logs.LogGroup(stack, "IntegrationLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
 
+const reminderDeadLetters = new sqs.Queue(stack, "PersonalReminderDeadLetters", { retentionPeriod: Duration.days(14) });
+const reminderQueue = new sqs.Queue(stack, "PersonalReminderQueue", {
+  visibilityTimeout: Duration.minutes(12),
+  deadLetterQueue: { queue: reminderDeadLetters, maxReceiveCount: 4 },
+});
+const applicationIntegrationEnvironment = {
+  ...lambdaEnvironment,
+  API_WEB_ORIGIN: webUrl,
+  DATABASE_POOL_MAX: "2",
+  INTEGRATION_FUNCTION_NAME: integrationFn.functionName,
+  INTEGRATIONS_SECRET_ARN: integrationsSecret.secretArn,
+  RECEIPT_IMAGE_BUCKET: documents.bucketName,
+  PAYMATES_PERSONAL_REMINDER_QUEUE: reminderQueue.queueUrl,
+};
+
 const apiFn = new lambda.DockerImageFunction(stack, "Api", {
   ...lambdaNetwork,
   code: lambda.DockerImageCode.fromEcr(image.repository, { tagOrDigest: image.imageTag }),
-  environment: {
-    ...lambdaEnvironment,
-    API_WEB_ORIGIN: webUrl,
-    DATABASE_POOL_MAX: "2",
-    INTEGRATION_FUNCTION_NAME: integrationFn.functionName,
-    INTEGRATIONS_SECRET_ARN: integrationsSecret.secretArn
-  },
+  environment: applicationIntegrationEnvironment,
   memorySize: 1024,
   timeout: Duration.seconds(29),
   reservedConcurrentExecutions: 10,
@@ -202,7 +222,35 @@ const apiFn = new lambda.DockerImageFunction(stack, "Api", {
 databaseSecret.grantRead(apiFn);
 integrationsSecret.grantRead(apiFn);
 integrationFn.grantInvoke(apiFn);
-apiFn.node.addDependency(migration, invokeEndpoint);
+apiFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint);
+documents.grantReadWrite(apiFn, "receipts/*");
+reminderQueue.grantSendMessages(apiFn);
+
+const jobsFn = new lambda.DockerImageFunction(stack, "PayMatesJobs", {
+  ...lambdaNetwork,
+  code: lambda.DockerImageCode.fromEcr(image.repository, {
+    tagOrDigest: image.imageTag, cmd: ["apps/api/dist/lambda.jobsHandler"],
+  }),
+  environment: applicationIntegrationEnvironment,
+  timeout: Duration.minutes(2),
+  memorySize: 512,
+  reservedConcurrentExecutions: 3,
+  logGroup: new logs.LogGroup(stack, "JobsLogs", { retention: logs.RetentionDays.ONE_MONTH }),
+});
+databaseSecret.grantRead(jobsFn);
+integrationsSecret.grantRead(jobsFn);
+integrationFn.grantInvoke(jobsFn);
+documents.grantReadWrite(jobsFn, "receipts/*");
+documents.grantReadWrite(jobsFn, "payment-qr/*");
+reminderQueue.grantSendMessages(jobsFn);
+jobsFn.addEventSource(new eventSources.SqsEventSource(reminderQueue, {
+  batchSize: 1, maxConcurrency: 2, reportBatchItemFailures: true,
+}));
+jobsFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint);
+new events.Rule(stack, "PayMatesMaintenance", {
+  schedule: events.Schedule.rate(Duration.minutes(15)),
+  targets: [new targets.LambdaFunction(jobsFn, { event: events.RuleTargetInput.fromObject({ task: "maintenance" }) })],
+});
 
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {
   handler: apiFn,

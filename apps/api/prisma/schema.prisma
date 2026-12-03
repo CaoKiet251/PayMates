@@ -187,6 +187,7 @@ model Receipt {
 
   activity    Activity             @relation(fields: [activityId], references: [id], onDelete: Cascade)
   payer       Person               @relation("ReceiptPayer", fields: [payerId], references: [id], onDelete: Restrict)
+  evidence     ReceiptImage?
   participants ReceiptParticipant[]
   items       ReceiptItem[]
 
@@ -195,9 +196,26 @@ model Receipt {
   @@map("receipt")
 }
 
+model ReceiptImage {
+  id            String   @id @db.Uuid
+  activityId    String   @map("activity_id") @db.Uuid
+  actorId       String   @map("actor_id") @db.Uuid
+  checksum      String   @db.Char(64)
+  mime          String   @db.VarChar(32)
+  expiresAt     DateTime @map("expires_at") @db.Timestamptz(3)
+  ready         Boolean  @default(false)
+  shared        Boolean  @default(false)
+  receiptId     String?  @unique @map("receipt_id") @db.Uuid
+  receipt       Receipt? @relation(fields: [receiptId], references: [id], onDelete: SetNull)
+
+  @@index([expiresAt])
+  @@map("receipt_image")
+}
+
 model ReceiptParticipant {
   receiptId String @map("receipt_id") @db.Uuid
   personId  String @map("person_id") @db.Uuid
+  shareAmount Int? @map("share_amount")
 
   receipt Receipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   person  Person  @relation(fields: [personId], references: [id], onDelete: Cascade)
@@ -222,6 +240,7 @@ model ReceiptItem {
 model ReceiptItemParticipant {
   itemId   String @map("item_id") @db.Uuid
   personId String @map("person_id") @db.Uuid
+  shareAmount Int? @map("share_amount")
 
   item   ReceiptItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
   person Person      @relation(fields: [personId], references: [id], onDelete: Cascade)

@@ -4,32 +4,30 @@ import { paymatesApi } from '../api';
 import { formatVnd, getInitials } from '../data/seedData';
 import type { Activity, SavedGroup, SavedIdentity } from '../types';
 
+const createModes = [
+  { id: 'manual', label: 'Nhập thủ công' },
+  { id: 'text', label: 'Mô tả bằng chữ' },
+] as const;
+
+type CreateMode = typeof createModes[number]['id'];
+
 interface AiCreateActivityModalProps {
   onClose: () => void;
+  initialMode?: CreateMode;
   initialPrompt?: string;
   userName: string;
   savedGroups: SavedGroup[];
   savedIdentities: SavedIdentity[];
-  onCreateActivity: (activity: Activity, options: { groupId?: string; startsAt?: string }) => Promise<void>;
+  onCreateActivity: (activity: Activity, options: { groupId?: string; startsAt?: string; clientRequestId: string }) => Promise<void>;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
-type VoiceStatus = 'idle' | 'requesting' | 'recording' | 'transcribing';
-
-const VOICE_STATUS_LABELS = {
-  idle: '',
-  requesting: 'Đang xin quyền dùng micro…',
-  recording: 'Đang ghi âm. Bấm nút micro lần nữa để dừng.',
-  transcribing: 'Đang chuyển ghi âm thành văn bản…',
-};
 const INPUT_CLASS = 'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-container';
 const SECONDARY_BUTTON = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60';
 const PRIMARY_BUTTON = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary-container px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-emerald-deep disabled:opacity-60';
 
 const ICON_PATHS = {
   close: 'M6 18 18 6M6 6l12 12',
-  mic: 'M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 0 3-3v-7.5a3 3 0 0 0-6 0v7.5a3 3 0 0 0 3 3Z',
-  stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.5-11.5h5v5h-5z',
   receipt: 'M5 3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2V3Zm4 6h6m-6 4h6m-6 4h3',
   upload: 'M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4',
   chevron: 'm6 9 6 6 6-6',
@@ -59,9 +57,12 @@ function attachmentKey(file: File) {
 }
 
 export function AiCreateActivityModal({
-  onClose, initialPrompt = '', userName, savedGroups, savedIdentities, onCreateActivity, onNotify,
+  onClose, initialMode = 'manual', initialPrompt = '', userName, savedGroups, savedIdentities, onCreateActivity, onNotify,
 }: AiCreateActivityModalProps) {
   const ownerName = userName.trim() || 'Bạn';
+  const [mode, setMode] = useState<CreateMode>(initialMode);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualDate, setManualDate] = useState('');
   const [prompt, setPrompt] = useState(initialPrompt);
   const [groupId, setGroupId] = useState('');
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
@@ -69,7 +70,6 @@ export function AiCreateActivityModal({
   const [memberSearch, setMemberSearch] = useState('');
   const [newMemberName, setNewMemberName] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  const [voice, setVoice] = useState<VoiceStatus>('idle');
   const [pending, setPending] = useState<'analyzing' | 'saving' | null>(null);
   const [review, setReview] = useState<Activity | null>(null);
   const [startsAt, setStartsAt] = useState('');
@@ -79,29 +79,22 @@ export function AiCreateActivityModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const reviewRef = useRef<HTMLHeadingElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
-  const audioRef = useRef<{ stream: MediaStream; recorder?: MediaRecorder } | null>(null);
-  const mounted = useRef(false);
+  const saveRequest = useRef<{ key: string; id: string } | undefined>(undefined);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     const previousOverflow = document.body.style.overflow;
-    mounted.current = true;
     document.body.style.overflow = 'hidden';
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>(initialMode === 'manual' ? '#manual-activity-title' : '#ai-activity-prompt')?.focus();
     return () => {
-      mounted.current = false;
       dialog?.close();
       document.body.style.overflow = previousOverflow;
-      const audio = audioRef.current;
-      if (audio?.recorder) {
-        audio.recorder.onstop = null;
-        audio.recorder.onerror = null;
-      }
-      audio?.stream.getTracks().forEach((track) => track.stop());
     };
-  }, []);
+  }, [initialMode]);
 
-  const hasReview = Boolean(review);
+  const isManual = mode === 'manual';
+  const hasReview = !isManual && Boolean(review);
   useEffect(() => {
     if (hasReview) reviewRef.current?.focus();
   }, [hasReview]);
@@ -115,7 +108,8 @@ export function AiCreateActivityModal({
   const visibleNames = memberPool.filter((name) => name.toLowerCase().includes(query) ||
     savedIdentities.some((person) => person.name === name && person.phone.includes(query)));
   const canAnalyze = Boolean(prompt.trim() || files.length);
-  const busy = pending !== null || voice !== 'idle';
+  const busy = pending !== null;
+  const canSubmit = isManual ? Boolean(manualTitle.trim()) : review ? Boolean(review.title.trim()) : canAnalyze;
 
   function clearReview() {
     setReview(null);
@@ -124,7 +118,7 @@ export function AiCreateActivityModal({
 
   function requestClose() {
     if (pending) return;
-    if (canAnalyze || review || selectedNames.length || groupId || newMemberName.trim() || voice !== 'idle') {
+    if (manualTitle.trim() || manualDate || canAnalyze || review || selectedNames.length || groupId || newMemberName.trim()) {
       setConfirmDiscard(true);
     } else {
       onClose();
@@ -143,70 +137,6 @@ export function AiCreateActivityModal({
     }
     setMemberSearch('');
     setNewMemberName('');
-  }
-
-  async function toggleVoice() {
-    if (voice === 'recording') {
-      audioRef.current?.recorder?.stop();
-      setVoice('transcribing');
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('Trình duyệt không hỗ trợ ghi âm. Bạn có thể nhập mô tả bằng bàn phím.');
-      return;
-    }
-
-    setError('');
-    setVoice('requesting');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mounted.current) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      audioRef.current = { stream };
-      const recorder = new MediaRecorder(stream);
-      audioRef.current.recorder = recorder;
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        audioRef.current = null;
-        setVoice('transcribing');
-        try {
-          const result = await paymatesApi.transcribe(chunks, recorder.mimeType);
-          if (!mounted.current) return;
-          const transcript = result.transcript?.trim();
-          if (!transcript) {
-            setError('Không nghe rõ lời nói. Hãy thử ghi âm lại hoặc nhập mô tả.');
-            return;
-          }
-          setPrompt((current) => [current.trim(), transcript].filter(Boolean).join(' '));
-          clearReview();
-        } catch (failure) {
-          if (mounted.current) setError(failure instanceof Error ? failure.message : 'Không thể chuyển ghi âm thành văn bản.');
-        } finally {
-          if (mounted.current) setVoice('idle');
-        }
-      };
-      recorder.onerror = () => {
-        recorder.onstop = null;
-        stream.getTracks().forEach((track) => track.stop());
-        audioRef.current = null;
-        setVoice('idle');
-        setError('Ghi âm bị gián đoạn. Hãy thử lại.');
-      };
-      recorder.start();
-      setVoice('recording');
-    } catch {
-      audioRef.current?.stream.getTracks().forEach((track) => track.stop());
-      audioRef.current = null;
-      if (!mounted.current) return;
-      setVoice('idle');
-      setError('Không thể truy cập micro. Hãy kiểm tra quyền dùng micro của trình duyệt.');
-    }
   }
 
   async function analyze() {
@@ -235,15 +165,23 @@ export function AiCreateActivityModal({
   }
 
   async function save() {
-    if (busy || !review?.title.trim()) return;
-    const title = review.title.trim();
+    const title = (isManual ? manualTitle : review?.title)?.trim();
+    if (busy || !title) return;
+    const draft = isManual
+      ? buildCreateActivityDraft(
+        { title, members: [], receipts: [], warnings: [] }, [], ownerName, [...selectedNames, newMemberName], savedIdentities,
+        savedGroups.find((group) => group.id === groupId)?.name,
+      )
+      : review;
+    if (!draft) return;
+    const date = isManual ? manualDate : startsAt;
     setError('');
     setPending('saving');
     try {
-      await onCreateActivity({ ...review, title }, {
-        groupId: groupId || undefined,
-        startsAt: startsAt ? new Date(startsAt).toISOString() : undefined,
-      });
+      const options = { groupId: groupId || undefined, startsAt: date ? new Date(isManual ? date + 'T00:00' : date).toISOString() : undefined };
+      const key = JSON.stringify([title, draft.members, draft.invoices, options]);
+      if (saveRequest.current?.key !== key) saveRequest.current = { key, id: crypto.randomUUID() };
+      await onCreateActivity({ ...draft, title }, { ...options, clientRequestId: saveRequest.current.id });
       onNotify('Đã tạo hoạt động “' + title + '”.', 'check_circle', 'success');
       onClose();
     } catch (failure) {
@@ -268,92 +206,100 @@ export function AiCreateActivityModal({
           if (event.target === event.currentTarget) requestClose();
         }}
       >
-        <div className="flex max-h-[inherit] flex-col">
+        <form className="flex max-h-[inherit] flex-col" onSubmit={(event) => {
+          event.preventDefault();
+          if (canSubmit) void (isManual || review ? save() : analyze());
+        }}>
           <header className="flex shrink-0 items-start gap-3 border-b border-slate-200 bg-surface px-4 py-4 sm:gap-3.5 sm:px-6">
             <div className="size-11 shrink-0 overflow-hidden rounded-xl border border-primary-container/20 bg-emerald-surface shadow-sm">
               <img src="/assets/agent/smile.jpg" alt="PayMates" className="size-full object-cover" />
             </div>
             <div className="min-w-0 flex-1 pt-0.5">
-              <h2 id="create-activity-title" className="text-lg leading-tight font-bold sm:text-xl">Tạo hoạt động mới với AI</h2>
-              <p className="mt-1 text-xs text-slate-600 sm:text-sm">Mô tả hoạt động hoặc tải hóa đơn để AI chuẩn bị bản nháp.</p>
+              <h2 id="create-activity-title" className="text-lg leading-tight font-bold sm:text-xl">Tạo hoạt động</h2>
             </div>
             <button type="button" aria-label="Đóng hộp thoại" onClick={requestClose} disabled={!!pending} className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 disabled:opacity-50">
               <ModalIcon name="close" />
             </button>
           </header>
 
-          <div className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-surface/60 p-3 sm:space-y-5 sm:p-6">
+          <div role="tablist" aria-label="Cách tạo hoạt động" className="mx-4 mt-3 grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:mx-6"
+            onKeyDown={(event) => {
+              if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === 'Home' ? 'manual' : event.key === 'End' ? 'text' : isManual ? 'text' : 'manual';
+              setMode(next);
+              setError('');
+              event.currentTarget.querySelector<HTMLButtonElement>('#create-tab-' + next)?.focus();
+            }}>
+            {createModes.map(({ id, label }) => (
+              <button key={id} id={'create-tab-' + id} type="button" role="tab" aria-selected={mode === id}
+                aria-controls="create-activity-fields" tabIndex={mode === id ? 0 : -1}
+                disabled={busy} onClick={() => { setMode(id); setError(''); }}
+                className={'min-h-11 rounded-lg px-2 text-sm font-semibold ' + (mode === id ? 'bg-white text-primary-container shadow-sm' : 'text-slate-600 hover:text-primary-container')}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div id="create-activity-fields" role="tabpanel" aria-labelledby={'create-tab-' + mode}
+            className="custom-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-surface/60 p-3 sm:space-y-5 sm:p-6">
             {error && <p ref={errorRef} tabIndex={-1} role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-800">{error}</p>}
 
             <section aria-label="Dữ liệu hoạt động" className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-              <label htmlFor="ai-activity-prompt" className="flex items-center gap-2 text-sm font-bold">
-                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary-container" />
-                Mô tả hoạt động cho AI
-              </label>
-              <div className="relative">
-                <textarea
-                  id="ai-activity-prompt"
-                  autoFocus
-                  rows={3}
-                  value={prompt}
-                  disabled={!!pending}
-                  onChange={(event) => {
-                    setPrompt(event.target.value);
-                    clearReview();
-                  }}
-                  placeholder="Ví dụ: Tối thứ Bảy đi ăn lẩu với An, Bình, Lan và Minh. Kiệt ứng 1.250.000 ₫ tiền lẩu, riêng Bình trả thêm 45.000 ₫ tiền trà đào."
-                  className={'block resize-y bg-surface/60 py-3 pb-14 text-base leading-relaxed sm:text-sm ' + INPUT_CLASS}
-                />
-                <button
-                  type="button"
-                  aria-label={voice === 'recording' ? 'Dừng ghi âm' : 'Ghi âm mô tả'}
-                  aria-pressed={voice === 'recording'}
-                  disabled={!!pending || voice === 'requesting' || voice === 'transcribing'}
-                  onClick={() => void toggleVoice()}
-                  className={'absolute right-3 bottom-3 inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold text-white shadow-sm disabled:opacity-60 ' +
-                    (voice === 'recording' ? 'bg-rose-700 hover:bg-rose-800' : 'bg-primary-container hover:bg-emerald-deep')}
-                >
-                  <ModalIcon name={voice === 'recording' ? 'stop' : 'mic'} />
-                  {voice === 'recording' ? 'Dừng' : 'Nói'}
-                </button>
-              </div>
-              <div role="status" className={voice === 'idle' ? 'sr-only' : 'flex items-center gap-2 text-xs font-medium text-slate-700'}>
-                {voice === 'recording' && <span aria-hidden="true" className="size-2 rounded-full bg-rose-600 motion-safe:animate-pulse" />}
-                {VOICE_STATUS_LABELS[voice]}
-              </div>
+              {isManual ? (
+                <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    Tên hoạt động
+                    <input id="manual-activity-title" required maxLength={160} value={manualTitle}
+                      onChange={(event) => setManualTitle(event.target.value)} placeholder="Ví dụ: Chuyến đi Cà Mau" className={INPUT_CLASS + ' text-base sm:text-sm'} />
+                  </label>
+                  <label className="grid min-w-0 gap-1.5 text-sm font-semibold">
+                    <span>Ngày bắt đầu <span className="text-xs font-normal text-slate-500">(tùy chọn)</span></span>
+                    <input type="date" value={manualDate} onChange={(event) => setManualDate(event.target.value)} className={INPUT_CLASS + ' min-w-0'} />
+                  </label>
+                </fieldset>
+              ) : (
+                <>
+                  <label htmlFor="ai-activity-prompt" className="text-sm font-bold">Mô tả hoạt động</label>
+                  <textarea id="ai-activity-prompt" rows={3} value={prompt} disabled={busy}
+                    onChange={(event) => { setPrompt(event.target.value); clearReview(); }}
+                    placeholder="Ví dụ: Cuối tuần đi Cà Mau với Lan và Bình."
+                    className={'block resize-y bg-surface/60 py-3 text-base leading-relaxed ' + INPUT_CLASS} />
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
-                  <ModalIcon name="receipt" className="size-4 text-primary-container" />
-                  {files.length ? files.length + ' ảnh hóa đơn đã chọn' : 'Đính kèm hóa đơn để AI đọc chi phí'}
-                </span>
-                <label className={'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-primary-container/35 px-3 text-xs font-bold text-primary-container hover:bg-emerald-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary-container ' + (pending ? 'cursor-default opacity-60' : '')}>
-                  <input
-                    aria-label="Tải ảnh hóa đơn"
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    disabled={!!pending}
-                    className="sr-only"
-                    onChange={(event) => {
-                      const nextFiles = Array.from(event.currentTarget.files ?? []);
-                      event.currentTarget.value = '';
-                      if (!nextFiles.length) return;
-                      setFiles((current) => [...new Map([...current, ...nextFiles].map((file) => [attachmentKey(file), file])).values()]);
-                      clearReview();
-                    }}
-                  />
-                  <ModalIcon name="upload" className="size-4" />
-                  Tải ảnh hóa đơn
-                </label>
-              </div>
-              {files.length > 0 && (
-                <ul className="space-y-2">
-                  {files.map((file) => <ReceiptAttachment key={attachmentKey(file)} file={file} disabled={!!pending} onRemove={() => {
-                    setFiles((current) => current.filter((item) => item !== file));
-                    clearReview();
-                  }} />)}
-                </ul>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-slate-600">
+                      <ModalIcon name="receipt" className="size-4 text-primary-container" />
+                      {files.length ? files.length + ' ảnh hóa đơn đã chọn' : 'Đính kèm hóa đơn để AI đọc chi phí'}
+                    </span>
+                    <label className={'inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-primary-container/35 px-3 text-xs font-bold text-primary-container hover:bg-emerald-surface focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary-container ' + (pending ? 'cursor-default opacity-60' : '')}>
+                      <input
+                        aria-label="Tải ảnh hóa đơn"
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={!!pending}
+                        className="sr-only"
+                        onChange={(event) => {
+                          const nextFiles = Array.from(event.currentTarget.files ?? []);
+                          event.currentTarget.value = '';
+                          if (!nextFiles.length) return;
+                          setFiles((current) => [...new Map([...current, ...nextFiles].map((file) => [attachmentKey(file), file])).values()]);
+                          clearReview();
+                        }}
+                      />
+                      <ModalIcon name="upload" className="size-4" />
+                      Tải ảnh hóa đơn
+                    </label>
+                  </div>
+                  {files.length > 0 && (
+                    <ul className="space-y-2">
+                      {files.map((file) => <ReceiptAttachment key={attachmentKey(file)} file={file} disabled={!!pending} onRemove={() => {
+                        setFiles((current) => current.filter((item) => item !== file));
+                        clearReview();
+                      }} />)}
+                    </ul>
+                  )}
+                </>
               )}
 
               <details className="group border-t border-slate-100 pt-2.5">
@@ -395,7 +341,7 @@ export function AiCreateActivityModal({
                     {query && !visibleNames.length && <p className="border-t border-slate-100 px-3 py-2 text-xs text-slate-600">Không tìm thấy thành viên.</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <input aria-label="Tên thành viên mới" placeholder="Tên thành viên mới" value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)}
+                    <input aria-label="Tên thành viên mới" placeholder="Tên thành viên mới" maxLength={120} value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)}
                       className={INPUT_CLASS + ' min-w-36 flex-1'} onKeyDown={(event) => {
                         if (event.key === 'Enter') {
                           event.preventDefault();
@@ -408,20 +354,20 @@ export function AiCreateActivityModal({
               </details>
             </section>
 
-            {review && <DraftReview activity={review} headingRef={reviewRef} startsAt={startsAt} warnings={warnings}
+            {!isManual && review && <DraftReview activity={review} headingRef={reviewRef} startsAt={startsAt} warnings={warnings}
               identities={savedIdentities} disabled={!!pending}
               onTitleChange={(title) => setReview({ ...review, title })} onDateChange={setStartsAt} />}
           </div>
 
           <footer className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
             <button type="button" disabled={!!pending} onClick={requestClose} className={SECONDARY_BUTTON}>Hủy</button>
-            <button type="button" disabled={busy || (review ? !review.title.trim() : !canAnalyze)}
-              onClick={() => void (review ? save() : analyze())} className={PRIMARY_BUTTON}>
-              <ModalIcon name={pending ? 'loading' : review ? 'check' : 'sparkles'} className={pending ? 'size-5 motion-safe:animate-spin' : 'size-5'} />
-              {pending === 'analyzing' ? 'AI đang phân tích…' : pending === 'saving' ? 'Đang tạo hoạt động…' : review ? 'Duyệt và tạo hoạt động' : 'Phân tích với AI'}
+            <button type="submit" disabled={busy || !canSubmit} className={PRIMARY_BUTTON}>
+              <ModalIcon name={pending ? 'loading' : isManual || review ? 'check' : 'sparkles'} className={pending ? 'size-5 motion-safe:animate-spin' : 'size-5'} />
+              {pending === 'analyzing' ? 'AI đang phân tích…' : pending === 'saving' ? 'Đang tạo hoạt động…'
+                : isManual ? 'Tạo hoạt động' : review ? 'Duyệt và tạo hoạt động' : 'Tạo bản nháp'}
             </button>
           </footer>
-        </div>
+        </form>
       </dialog>
       {confirmDiscard && <DiscardDraftDialog onBack={() => setConfirmDiscard(false)} onDiscard={onClose} />}
     </>
@@ -466,7 +412,7 @@ function DraftReview({ activity, headingRef, startsAt, warnings, identities, dis
     <fieldset disabled={disabled} className="grid gap-3 rounded-xl border border-slate-200 bg-surface/70 p-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
       <label className="grid gap-1.5 text-xs font-semibold text-slate-600">
         Tên hoạt động
-        <input value={activity.title} onChange={(event) => onTitleChange(event.target.value)} required className={INPUT_CLASS + ' font-semibold'} />
+        <input maxLength={160} value={activity.title} onChange={(event) => onTitleChange(event.target.value)} required className={INPUT_CLASS + ' font-semibold'} />
       </label>
       <label className="grid gap-1.5 text-xs font-semibold text-slate-600">
         Thời gian bắt đầu

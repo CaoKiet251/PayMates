@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { paymatesApi } from '../api';
 import { Activity, Invoice, ScreenId } from '../types';
 import { formatNumberVnd, formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
@@ -32,6 +33,19 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
 }) => {
   const [mobileView, setMobileView] = useState<'alloc' | 'receipt'>('alloc');
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [evidence, setEvidence] = useState<{ receiptId: string; url: string }>();
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
+  async function openEvidence() {
+    setLoadingEvidence(true);
+    try {
+      const { url } = await paymatesApi.receiptImage(activity.id, invoice.id);
+      setEvidence({ receiptId: invoice.id, url });
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Chưa mở được ảnh hóa đơn.', 'error', 'error');
+    } finally {
+      setLoadingEvidence(false);
+    }
+  }
 
   const allocationLines = invoiceAllocationLines(invoice);
   const memberObligations = activity.members.map((m) => {
@@ -152,6 +166,12 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
         </div>
       </div>
 
+      {(invoice.hasImage || invoice.imageUrl) && <div className="mx-auto max-w-7xl space-y-2 px-4 pt-4">
+        {invoice.hasImage && <button type="button" onClick={() => void openEvidence()} disabled={loadingEvidence}
+          className="rounded-lg bg-[#e4f3ee] px-3 py-2 text-sm font-semibold text-[#00463b]">{loadingEvidence ? 'Đang mở ảnh…' : 'Xem ảnh gốc hóa đơn'}</button>}
+        {(evidence?.receiptId === invoice.id ? evidence.url : invoice.imageUrl) && <img referrerPolicy="no-referrer" alt="Ảnh gốc hóa đơn"
+          src={evidence?.receiptId === invoice.id ? evidence.url : invoice.imageUrl} className="max-h-[65dvh] max-w-full rounded-lg object-contain" />}
+      </div>}
       {/* Main 12-Col Workspace */}
       <div className="w-full px-4 sm:px-6 lg:px-8 py-5 max-w-7xl mx-auto pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
@@ -212,7 +232,7 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
                                 isSpecial ? 'text-[#B45309] font-medium' : 'text-[#545f73]'
                               }`}
                             >
-                              Chia {pCount} người
+                              {item.shares ? 'Số tiền từng người' : `Chia ${pCount} người`}
                             </span>
                           </div>
                         </div>
@@ -227,15 +247,19 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
 
                       <div className="flex flex-wrap items-center gap-1.5 pl-8 sm:pl-9">
                         {activity.members.map((m) => {
-                          const included = item.participantIds.includes(m.id);
+                          const ids = item.participantIds.length ? item.participantIds : invoice.participantIds;
+                          const included = ids.includes(m.id);
+                          const amount = item.shares?.find(({ personId }) => personId === m.id)?.amount;
+                          if (item.shares && amount === undefined) return null;
                           return (
                             <button
                               key={m.id}
                               type="button"
+                              disabled={activity.canEditReceipts === false || Boolean(item.shares)}
                               onClick={() =>
                                 onToggleItemParticipant(activity.id, invoice.id, item.id, m.id)
                               }
-                              className={`px-2 py-0.5 rounded text-xs flex items-center gap-1 shadow-xs border transition-all cursor-pointer ${
+                              className={`px-2 py-0.5 rounded text-xs flex items-center gap-1 shadow-xs border transition-all cursor-pointer disabled:cursor-default ${
                                 included
                                   ? 'bg-white text-[#0b1c30] border-[#00463b]/25'
                                   : 'bg-slate-200/70 text-slate-400 border-slate-300 line-through opacity-70'
@@ -252,10 +276,13 @@ export const InvoiceDetailScreen: React.FC<InvoiceDetailScreenProps> = ({
                               >
                                 {m.initials}
                               </span>
-                              <span>{m.name}</span>
+                              <span>{m.name}{amount !== undefined && ` · ${formatVnd(amount)}`}</span>
                             </button>
                           );
                         })}
+                        {item.shares && activity.canEditReceipts !== false && (
+                          <button type="button" className="px-1 text-xs font-semibold text-[#00463b] underline" onClick={onOpenAgent}>Chỉnh cách chia</button>
+                        )}
                       </div>
                     </div>
                   );

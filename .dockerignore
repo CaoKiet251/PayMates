@@ -1,7 +1,8 @@
-node_modules
-.pnpm-store
-.next
-dist
+**/node_modules
+**/.pnpm-store
+**/.next
+**/dist
+**/*.tsbuildinfo
 .git
 .gitignore
 .env

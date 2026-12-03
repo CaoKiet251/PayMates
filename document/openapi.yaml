@@ -392,6 +392,74 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/GroupInput'
+  /ai/assistant/turn:
+    post:
+      operationId: runAssistantTurn
+      summary: Tra cứu hoặc chuẩn bị thay đổi qua hội thoại
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, turnId, kind, entryIntent, timeZone, history]
+              properties:
+                sessionId: { type: string, format: uuid }
+                turnId: { type: string, format: uuid }
+                kind: { type: string, enum: [message, greeting, created, receipt_page] }
+                entryIntent: { type: string, enum: [assistant, create_activity, add_invoice] }
+                timeZone: { type: string }
+                text: { type: string, maxLength: 4000 }
+                visibleActivityId: { type: string, format: uuid }
+                visibleInvoiceId: { type: string, format: uuid }
+                referencedActivityId: { type: string, format: uuid }
+                createdActivityId: { type: string, format: uuid }
+                activeDraft:
+                  type: object
+                  required: [draftId, revision, activityId, title, amount, payerId, participantIds, items]
+                  properties:
+                    draftId: { type: string, format: uuid }
+                    revision: { type: integer, minimum: 0 }
+                    pendingReceiptImage:
+                      type: object
+                      description: Trợ lý đang chờ người dùng gửi ảnh hóa đơn.
+                      properties:
+                        afterUpload: { type: string, maxLength: 1000 }
+                    receiptImage:
+                      type: object
+                      description: Thông tin OCR của ảnh hiện tại, gồm tiêu đề, tổng tiền, cửa hàng, mã, ngày và cảnh báo đọc ảnh nếu có.
+                    activityId: { type: [string, 'null'], format: uuid }
+                    title: { type: string }
+                    amount: { type: [integer, 'null'] }
+                    payerId: { type: [string, 'null'], format: uuid }
+                    participantIds: { type: array, items: { type: string, format: uuid } }
+                    shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
+                    items:
+                      type: array
+                      items:
+                        type: object
+                        required: [id, name, amount, participantIds]
+                        properties:
+                          id: { type: string, format: uuid }
+                          name: { type: string }
+                          amount: { type: integer }
+                          participantIds: { type: array, items: { type: string, format: uuid } }
+                          shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
+                receiptSearch: { type: object, description: Gửi receiptPage từ lượt tìm hóa đơn trước. }
+                history:
+                  type: array
+                  maxItems: 12
+                  items:
+                    type: object
+                    required: [role, text]
+                    properties:
+                      role: { type: string, enum: [user, assistant] }
+                      text: { type: string }
+      responses:
+        '200':
+          description: reply, cards và tùy lượt có receiptImageRequest để hiện nút chọn ảnh, draftPatch, receiptPage hoặc đề xuất action.
+        '401': { description: Phiên xác thực không còn hợp lệ }
+        '422': { description: Lượt hội thoại không đúng định dạng }
   /ai-drafts:
     post:
       operationId: createActivityDraft
@@ -675,7 +743,8 @@ paths:
       tags:
       - Hoạt động
       summary: Lấy hoạt động và danh sách thành viên
-      description: Lấy hoạt động và danh sách thành viên.
+      description: Lấy hoạt động và danh sách thành viên. Với view=workspace, yêu cầu phải có phiên hợp lệ và thuộc phạm vi được phép.
+      security: [{ bearerAuth: [] }, {}]
       responses:
         '200':
           description: Thành công
@@ -708,6 +777,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - { name: view, in: query, schema: { type: string, enum: [public, workspace], default: public }, description: Workspace trả 401 khi phiên hết hạn và 404 khi tài khoản không có quyền xem. }
       - name: activityId
         in: path
         required: true
@@ -779,102 +849,85 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/MemberInput'
-  /activities/{activityId}/receipts:
+  /activities/{activityId}/receipt-images:
+    parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
     post:
-      operationId: uploadReceipt
-      tags:
-      - Chứng từ
-      summary: Tải JPEG, PNG hoặc WebP tối đa 10 MiB
-      description: Tải JPEG, PNG hoặc WebP tối đa 10 MiB. Trả kết quả ngay hoặc trạng thái processing để FE lấy
-        lại sau.
-      responses:
-        '201':
-          description: Thành công
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Receipt'
-        '401':
-          description: Cần xác thực
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Không có quyền quản lý
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Không tìm thấy trong phạm vi được phép
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Xung đột trạng thái hoặc khóa gửi lại
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '413':
-          description: Tệp vượt giới hạn
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '415':
-          description: Định dạng tệp chưa hỗ trợ
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: Dữ liệu không đáp ứng quy tắc nghiệp vụ
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '502':
-          description: Dịch vụ AI phản hồi lỗi
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Dịch vụ tạm thời chưa khả dụng
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '202':
-          description: Đã nhận, đang xử lý
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Receipt'
-      parameters:
-      - name: activityId
-        in: path
-        required: true
-        schema:
-          type: string
-          format: uuid
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-          minLength: 8
-          maxLength: 100
-        description: Giữ nguyên khóa và payload khi thử lại cùng thao tác.
+      operationId: stageReceiptImage
+      summary: Tải ảnh hóa đơn trước khi ghi bản đã duyệt
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/ReceiptFile'
+              type: object
+              required: [uploadId, image]
+              properties:
+                uploadId: { type: string, format: uuid }
+                image: { type: string, format: binary, description: JPEG PNG WebP hoặc GIF tối đa 4 MiB }
+      responses:
+        '201':
+          description: Mã ảnh chờ gắn hóa đơn. Gửi lại cùng mã phải dùng đúng tệp.
+          content:
+            application/json:
+              schema: { type: object, properties: { uploadId: { type: string, format: uuid } } }
+        '409': { description: Hoạt động đã khóa hoặc ảnh không khớp lần tải trước }
+        '413': { description: Tệp vượt giới hạn }
+        '415': { description: Định dạng ảnh không hợp lệ }
+        '503': { description: Kho ảnh tạm thời chưa khả dụng }
+  /activities/{activityId}/receipts/{receiptId}/image:
+    parameters:
+    - { name: activityId, in: path, required: true, schema: { type: string, format: uuid } }
+    - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: readReceiptImage
+      summary: Lấy URL ảnh hóa đơn có hiệu lực 60 giây
+      security: [{ bearerAuth: [] }, {}]
+      responses:
+        '200':
+          description: Người có quyền trong hoạt động xem ảnh hoặc khách xem ảnh đã bật chia sẻ.
+          content:
+            application/json:
+              schema: { type: object, properties: { url: { type: string, format: uri } } }
+        '404': { description: Ảnh không tồn tại hoặc ngoài phạm vi được xem }
+  /activities/{activityId}/receipts:
+    post:
+      operationId: createReviewedReceipt
+      tags: [Chứng từ]
+      summary: Ghi hóa đơn đã duyệt
+      parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, amount, payerId, participantIds]
+              properties:
+                title: { type: string, maxLength: 160 }
+                merchantName: { type: string }
+                amount: { type: integer, minimum: 1 }
+                payerId: { type: string, format: uuid }
+                participantIds: { type: array, items: { type: string, format: uuid } }
+                shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
+                purchasedAt: { type: string, format: date-time }
+                clientRequestId: { type: string, format: uuid }
+                uploadId: { type: string, format: uuid }
+                shareImagePublicly: { type: boolean, default: true }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [name, amount, participantIds]
+                    properties:
+                      name: { type: string }
+                      amount: { type: integer, minimum: 0 }
+                      participantIds: { type: array, items: { type: string, format: uuid } }
+                      shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
+      responses:
+        '201':
+          description: Hóa đơn đã lưu và ID để mở kết quả.
+        '409': { description: Khóa hoạt động hoặc xung đột nội dung xác nhận }
+        '422': { description: Dữ liệu hóa đơn không hợp lệ }
     get:
       operationId: listReceipts
       tags:
@@ -985,11 +1038,9 @@ paths:
           format: uuid
     patch:
       operationId: reviewReceipt
-      tags:
-      - Chứng từ
-      summary: Chấp nhận hoặc từ chối kết quả đọc
-      description: Chấp nhận hoặc từ chối kết quả đọc. Ảnh nghi trùng cần xác nhận chủ đích. Nếu gắn khoản chi,
-        khoản chi phải cùng hoạt động.
+      tags: [Chứng từ]
+      summary: Sửa người trả hoặc phần chia theo món và duyệt hóa đơn
+      description: Thay đổi theo itemId giữ nguyên các dòng ngoài phạm vi sửa. Chỉ người tổ chức được đổi người trả.
       responses:
         '200':
           description: Thành công
@@ -1039,7 +1090,23 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ReceiptReview'
+              type: object
+              properties:
+                expectedUpdatedAt: { type: string, format: date-time }
+                clientRequestId: { type: string, format: uuid }
+                payerId: { type: string, format: uuid }
+                status: { type: string }
+                participantIds: { type: array, items: { type: string, format: uuid } }
+                shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
+                itemAllocations:
+                  type: array
+                  items:
+                    type: object
+                    required: [itemId, participantIds]
+                    properties:
+                      itemId: { type: string, format: uuid }
+                      participantIds: { type: array, items: { type: string, format: uuid } }
+                      shares: { $ref: '#/components/schemas/ReceiptMoneyShares' }
   /activities/{activityId}/expenses:
     post:
       operationId: createExpense
@@ -1888,6 +1955,98 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/SettlementSend'
+  /activities/{activityId}/finish:
+    parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      operationId: finishActivity
+      summary: Người tổ chức kết thúc hoạt động để quyết toán
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedPreviewHash: { type: string, pattern: '^[a-f0-9]{64}$', description: Mã kiểm tra tùy chọn nếu client đã tải bản xem trước quyết toán. }
+      responses:
+        '200':
+          description: Trạng thái hoạt động sau kết thúc và khả năng gửi thông báo thanh toán.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { enum: [settlement, completed] }
+                  paymentReady: { type: boolean }
+                  canEditReceipts: { type: boolean }
+        '409': { description: Dữ liệu quyết toán đã thay đổi kể từ bản duyệt }
+  /activities/{activityId}/settlements/mark-paid:
+    parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      operationId: markMemberPaid
+      summary: Người tổ chức ghi nhận số tiền còn phải trả đã được thu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memberId]
+              properties:
+                memberId: { type: string, format: uuid }
+                expectedAmountDue: { type: integer, minimum: 1 }
+                clientRequestId: { type: string, format: uuid }
+      responses:
+        '200': { description: Đã ghi nhận thanh toán }
+        '409': { description: Chưa đủ điều kiện quyết toán hoặc số tiền đã thay đổi sau khi duyệt }
+  /zalo/activities/{activityId}/personal-reminders/preview:
+    parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      operationId: previewPersonalReminders
+      summary: Chuẩn bị danh sách người còn phải trả và nội dung Zalo và VietQR trước khi duyệt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                memberId: { type: string, format: uuid }
+                text: { type: string, maxLength: 2000 }
+                includeQr: { type: boolean, description: Gửi ảnh VietQR riêng cho từng người cùng nội dung nhắc }
+      responses:
+        '200': { description: recipients với qrPayload khi chọn ảnh và previewHash để xác nhận đúng bản duyệt }
+        '409': { description: Chưa đủ điều kiện quyết toán }
+  /zalo/activities/{activityId}/personal-reminders:
+    parameters: [{ name: activityId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      operationId: queuePersonalReminders
+      summary: Tạo lô gửi Zalo đã duyệt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, previewHash]
+              properties:
+                requestId: { type: string, format: uuid }
+                previewHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+                memberId: { type: string, format: uuid }
+                text: { type: string, maxLength: 2000 }
+                includeQr: { type: boolean, description: Gửi ảnh VietQR riêng cho từng người cùng nội dung nhắc }
+      responses:
+        '202': { description: Lô đã được tiếp nhận. Trả trạng thái từng người trong deliveries. }
+        '409': { description: Người nhận hoặc nội dung đã thay đổi }
+        '503': { description: Có mục chưa vào hàng đợi. Gửi lại cùng mã và payload. }
+  /zalo/activities/{activityId}/personal-reminders/{requestId}:
+    parameters:
+    - { name: activityId, in: path, required: true, schema: { type: string, format: uuid } }
+    - { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getPersonalReminderStatus
+      summary: Đọc trạng thái gửi Zalo theo từng người
+      responses:
+        '200': { description: deliveries với trạng thái queued sending sent failed unconfirmed hoặc skipped }
+        '404': { description: Không tìm thấy lô trong phạm vi người tổ chức }
   /activities/{activityId}/summary:
     get:
       operationId: getSummary
@@ -1895,53 +2054,44 @@ paths:
       - Hoàn tiền
       summary: Lấy tổng chi và số dư theo yêu cầu đã duyệt
       description: Lấy tổng chi và số dư theo yêu cầu đã duyệt. Chỉ cộng khoản hoàn đã xác nhận.
+      security: [{ bearerAuth: [] }, {}]
       responses:
         '200':
-          description: Thành công
+          description: Số liệu quyết toán của hoạt động và chi tiết món nếu có memberId.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Summary'
-              example:
-                activityId: 00000000-0000-4000-8000-000000000010
-                totalExpenseVnd: 750000
-                totalDueVnd: 450000
-                totalPaidVnd: 100000
-                totalRemainingVnd: 350000
-                settlements:
-                - id: 00000000-0000-4000-8000-000000000032
-                  activityId: 00000000-0000-4000-8000-000000000010
-                  debtorMemberId: 00000000-0000-4000-8000-000000000003
-                  creditorMemberId: 00000000-0000-4000-8000-000000000001
-                  amountDueVnd: 165000
-                  paidVnd: 0
-                  remainingVnd: 165000
-                  paymentStatus: unpaid
-                  deliveryStatus: sent
-                  paymentMethodId: null
-                  dueAt: null
-                - id: 00000000-0000-4000-8000-000000000033
-                  activityId: 00000000-0000-4000-8000-000000000010
-                  debtorMemberId: 00000000-0000-4000-8000-000000000004
-                  creditorMemberId: 00000000-0000-4000-8000-000000000001
-                  amountDueVnd: 165000
-                  paidVnd: 0
-                  remainingVnd: 165000
-                  paymentStatus: unpaid
-                  deliveryStatus: sent
-                  paymentMethodId: null
-                  dueAt: null
-                - id: 00000000-0000-4000-8000-000000000031
-                  activityId: 00000000-0000-4000-8000-000000000010
-                  debtorMemberId: 00000000-0000-4000-8000-000000000002
-                  creditorMemberId: 00000000-0000-4000-8000-000000000001
-                  amountDueVnd: 120000
-                  paidVnd: 100000
-                  remainingVnd: 20000
-                  paymentStatus: partially_paid
-                  deliveryStatus: sent
-                  paymentMethodId: null
-                  dueAt: null
+                type: object
+                properties:
+                  activityId: { type: string, format: uuid }
+                  status: { type: string }
+                  totalCost: { type: integer }
+                  paymentReady: { type: boolean }
+                  canEditReceipts: { type: boolean }
+                  settledCount: { type: integer }
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        advancePaid: { type: integer }
+                        shouldPay: { type: integer }
+                        amountPaid: { type: integer }
+                        amountDue: { type: integer }
+                  breakdown:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        receiptId: { type: string, format: uuid }
+                        receiptCode: { type: string }
+                        itemId: { type: string, format: uuid }
+                        name: { type: string }
+                        totalAmount: { type: integer }
+                        participantCount: { type: integer }
+                        share: { type: integer }
         '401':
           description: Cần xác thực
           content:
@@ -1967,6 +2117,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - { name: memberId, in: query, schema: { type: string, format: uuid }, description: Trả thêm breakdown từng món của thành viên đã chọn. }
+      - { name: view, in: query, schema: { type: string, enum: [public, workspace], default: public }, description: Workspace yêu cầu phiên hợp lệ và giới hạn dữ liệu theo tài khoản. }
       - name: activityId
         in: path
         required: true
@@ -2864,6 +3016,15 @@ components:
       - dueAt
       - status
       - members
+    ReceiptMoneyShares:
+      type: array
+      description: Số tiền nguyên VND của từng người. Dùng ở tổng hóa đơn hoặc từng món, khớp participantIds và cộng đủ tổng của dòng tương ứng. Bỏ trường để chia đều.
+      items:
+        type: object
+        required: [personId, amount]
+        properties:
+          personId: { type: string, format: uuid }
+          amount: { type: integer, minimum: 0, maximum: 2147483647 }
     ReceiptFile:
       type: object
       additionalProperties: false

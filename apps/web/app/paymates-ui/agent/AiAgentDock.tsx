@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { paymatesApi } from '../api';
 import { systemPrompt } from './systemPrompt';
+import { formatVndForSpeech } from './speechMoney';
 import { isConfirmation, normalizeName } from './draft';
 import { EMPTY_ACTIVITY_VOICE_DRAFT } from './activityDraft';
 import type { AiInvoiceDraft, ActivityVoiceDraftPatch, ActivityVoiceWorkflowDraftPatch } from './activityDraft';
@@ -228,7 +229,7 @@ export function AiAgentDock({ context, userName, openRequest, onClose, onUseText
       output_modalities: ['audio'],
       conversation: 'none',
       input: [],
-      instructions: `Đọc nguyên văn câu tiếng Việt sau, rồi dừng: ${question}`,
+      instructions: `Đọc nguyên văn chuỗi tiếng Việt sau, giữ nguyên số tiền viết bằng chữ và đơn vị đồng, rồi dừng. ${JSON.stringify(formatVndForSpeech(question))}`,
       tool_choice: 'none',
     } });
   }, [send]);
@@ -411,7 +412,7 @@ export function AiAgentDock({ context, userName, openRequest, onClose, onUseText
             invoices: item.invoices?.map((invoice: any) => ({ id: invoice.id, title: invoice.title, code: invoice.code })),
           })),
         };
-        send({ type: 'session.update', session: { type: 'realtime', model, output_modalities: ['text'], instructions: systemPrompt, audio: { input: { turn_detection: { type: 'server_vad', silence_duration_ms: 650, create_response: false, interrupt_response: true }, transcription: { model: 'gpt-transcribe', language: 'vi' } }, output: { voice: 'cedar' } }, tools, tool_choice: 'auto' } });
+        send({ type: 'session.update', session: { type: 'realtime', model, output_modalities: ['text'], instructions: systemPrompt, audio: { input: { turn_detection: { type: 'server_vad', silence_duration_ms: 650, create_response: false, interrupt_response: true }, transcription: { model: 'gpt-transcribe', language: 'vi' } } }, tools, tool_choice: 'auto' } });
         send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{
           type: 'input_text', text: `Dữ liệu phiên PayMates tại thời điểm mở: ${JSON.stringify(snapshot)}`,
         }] } });

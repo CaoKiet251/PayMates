@@ -43,8 +43,7 @@ interface ActivityDetailScreenProps {
   onLogout: () => void;
   onOpenInvoiceDetail: (invoiceId: string) => void;
   onOpenAddInvoice: () => void;
-  onOpenPublicView: () => void;
-  onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
+  onFinishActivity: () => Promise<void>;
   onMarkMemberPaid: (activityId: string, memberId: string) => void;
   onSavePaymentAccount: (account: PaymentAccount) => Promise<void>;
   onResolveClarification: (activityId: string, invoiceId: string, participantIds: string[], splitMode: 'items' | 'equal') => void;
@@ -62,8 +61,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   onLogout,
   onOpenInvoiceDetail,
   onOpenAddInvoice,
-  onOpenPublicView,
-  onOpenVietQr,
+  onFinishActivity,
   onMarkMemberPaid,
   onSavePaymentAccount,
   onResolveClarification,
@@ -76,7 +74,13 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   const [clarifyChoice, setClarifyChoice] = useState<'items' | 'equal'>('items');
   const [openZaloGroupActivityId, setOpenZaloGroupActivityId] = useState<string | null>(null);
   const [openPaymentAccountActivityId, setOpenPaymentAccountActivityId] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const isClosed = activity.status === 'settlement' || activity.status === 'completed';
   const hasPaymentAccount = Boolean(findVietQrBank(activity.bankName) && vietQrAccountNumber(activity.bankAccount) && activity.bankHolder.trim());
+  const canSharePayment = hasPaymentAccount && (activity.paymentReady || activity.status === 'completed');
+  const statusLabel = activity.status === 'completed' ? 'Đã hoàn tất'
+    : activity.status === 'settlement' ? 'Chờ quyết toán'
+      : activity.status === 'clarification' ? 'Cần làm rõ' : 'Đang diễn ra';
   const tabs = [
     { key: 'members', label: 'Công nợ', count: activity.members.length },
     { key: 'invoices', label: 'Hóa đơn', count: activity.invoices.length },
@@ -97,6 +101,16 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   function selectTab(tab: ActivityTab) {
     setActiveTab(tab);
     onActiveTabChange?.(tab);
+  }
+
+  async function finishActivity() {
+    if (finishing) return;
+    setFinishing(true);
+    try {
+      await onFinishActivity();
+    } finally {
+      setFinishing(false);
+    }
   }
 
   async function copyPublicLink() {
@@ -138,6 +152,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
               {activity.title}
             </h1>
             <div className="flex flex-wrap items-center gap-2">
+              <span role="status" className="rounded-full bg-emerald-surface px-2.5 py-1 text-xs font-semibold text-primary-container">{statusLabel}</span>
               <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-primary-container/15 bg-emerald-surface px-2.5 py-1 text-xs font-medium text-primary-container">
                 <ActivityIcon name="people" className="size-3.5" />
                 <span className="wrap-break-word">{activity.groupName}</span>
@@ -149,6 +164,15 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
           </div>
         </section>
 
+        {!isClosed && activity.canManagePaymentAccount && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-sm text-slate-600">Đã thêm đủ hóa đơn? Kết thúc hoạt động sẽ khóa việc thêm hóa đơn mới.</p>
+            <button type="button" disabled={finishing} onClick={() => void finishActivity()} className="min-h-11 rounded-xl bg-primary-container px-4 text-sm font-semibold text-white disabled:opacity-50">
+              {finishing ? 'Đang kết thúc…' : 'Kết thúc hoạt động'}
+            </button>
+          </section>
+        )}
+
         <section aria-labelledby="activity-share-heading" className="flex flex-col gap-4 rounded-2xl bg-primary-container p-4 text-white shadow-sm sm:p-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3.5">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15">
@@ -156,22 +180,23 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
             </span>
             <div className="min-w-0">
               <h2 id="activity-share-heading" className="text-base font-semibold">Chia sẻ &amp; Thu tiền</h2>
-              {hasPaymentAccount ? (
-                <button type="button" onClick={onOpenPublicView} className="mt-1 inline-flex min-h-6 items-center gap-1 text-left text-sm text-emerald-50 underline decoration-emerald-100/50 underline-offset-4 hover:decoration-white">
+              {canSharePayment ? (
+                <a href={activity.shareSlug} className="mt-1 inline-flex min-h-6 items-center gap-1 text-left text-sm text-emerald-50 underline decoration-emerald-100/50 underline-offset-4 hover:decoration-white">
                   Mở trang đối soát công khai <ActivityIcon name="external" className="size-3.5" />
-                </button>
+                </a>
               ) : (
                 <p className="mt-1 text-sm text-emerald-50">
-                  {activity.canManagePaymentAccount
-                    ? 'Thêm tài khoản nhận tiền để chia sẻ trang đối soát.'
-                    : 'Trưởng nhóm cần thêm tài khoản nhận tiền để chia sẻ trang đối soát.'}
+                  {!isClosed ? 'VietQR sẽ mở sau khi kết thúc hoạt động.'
+                    : activity.status === 'completed' ? 'Không còn khoản cần thu.'
+                    : !hasPaymentAccount ? 'Thêm tài khoản nhận tiền để bật VietQR.'
+                    : 'Duyệt các hóa đơn cần làm rõ để bật VietQR.'}
                 </p>
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {hasPaymentAccount && (
+            {canSharePayment && (
               <button type="button" onClick={() => void copyPublicLink()} className={PRIMARY_SHARE_BUTTON}>
                 <ActivityIcon name="copy" /> Sao chép link
               </button>
@@ -182,7 +207,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                 <ActivityIcon name="account" /> {hasPaymentAccount ? 'Tài khoản nhận' : 'Thêm tài khoản'}
               </button>
             )}
-            {hasPaymentAccount && activity.canSendZaloReminders && (
+            {canSharePayment && activity.paymentReady && activity.canSendZaloReminders && (
               <button type="button" onClick={() => setOpenZaloGroupActivityId(activity.id)} className={SECONDARY_SHARE_BUTTON}>
                 <ActivityIcon name="chat" /> Gửi nhóm Zalo
               </button>
@@ -220,9 +245,11 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                 </button>;
               })}
             </div>
-            <button type="button" onClick={onOpenAddInvoice} className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-xl bg-primary-container px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-deep sm:self-auto">
+            {isClosed ? (
+              <span className="text-sm text-slate-500">Đã khóa thêm hóa đơn</span>
+            ) : <button type="button" onClick={onOpenAddInvoice} className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-xl bg-primary-container px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-deep sm:self-auto">
               <ActivityIcon name="add" /> Thêm hóa đơn
-            </button>
+            </button>}
           </div>
 
           <div id="section-members" role="tabpanel" aria-labelledby="tab-btn-members" hidden={activeTab !== 'members'} className="space-y-4">
@@ -231,25 +258,12 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
               <div className="p-4 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2E8F0]">
                 <div>
                   <h3 className="font-headline text-base sm:text-[18px] font-semibold text-[#0b1c30]">
-                    Bảng Quyết Toán &amp; Tối Ưu Bù Trừ Công Nợ
+                    {isClosed ? 'Bảng quyết toán' : 'Công nợ tạm tính'}
                   </h3>
                   <p className="text-xs sm:text-[13px] text-[#545f73]">
-                    Hệ thống tự động tính cấn trừ chéo: Giảm giao dịch phức tạp xuống thanh toán
-                    trực tiếp qua VietQR.
+                    {isClosed ? 'Mỗi người xem số tiền và mã VietQR của mình trên trang đối soát.' : 'Số tiền sẽ được chốt khi kết thúc hoạt động và duyệt hóa đơn.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenVietQr(
-                      formatVnd(activity.needToRecover),
-                      `Toàn bộ khoản thu hồi - ${activity.title}`
-                    )
-                  }
-                  className="hidden"
-                >
-                  <span className="material-symbols-outlined text-[16px]">qr_code</span> QR Tổng thu
-                </button>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse min-w-[640px]">
@@ -340,38 +354,21 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFF1F2] text-[#E11D48] font-mono-num text-[10px] font-semibold">
-                              Chưa gửi tiền
+                              {activity.paymentReady ? 'Chưa gửi tiền' : 'Tạm tính'}
                             </span>
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right">
-                          {m.paidStatus === 'organizer' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenVietQr(
-                                  formatVnd(activity.needToRecover),
-                                  `Nhận tiền nhóm - ${m.name}`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00463b] text-white font-semibold text-xs hover:bg-[#0d5f52] transition-colors shadow-xs cursor-pointer"
-                            >
-                              <span className="material-symbols-outlined text-[15px]">qr_code</span>
-                              QR nhận
-                            </button>
-                          ) : m.paidStatus === 'unpaid' ? (
-                            <button
-                              type="button"
-                              onClick={() => onMarkMemberPaid(activity.id, m.id)}
-                              className="px-2.5 py-1 rounded-lg bg-[#059669] text-white hover:bg-[#083E36] font-semibold text-xs transition-colors shadow-xs cursor-pointer"
-                            >
-                              Đã thu
-                            </button>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[#059669] font-semibold text-xs">
-                              <span className="material-symbols-outlined text-[15px]">verified</span>
-                              Đã xác nhận
-                            </span>
+                          {activity.paymentReady && m.paidStatus === 'unpaid' && (
+                            <div className="flex justify-end gap-2">
+                              {canSharePayment && <a href={`${activity.shareSlug}?payer=${encodeURIComponent(m.id)}`} className="inline-flex items-center rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-primary-container">VietQR</a>}
+                              {activity.canManagePaymentAccount && (
+                                <button type="button" onClick={() => onMarkMemberPaid(activity.id, m.id)}
+                                  className="rounded-lg bg-primary-container px-2.5 py-1.5 text-xs font-semibold text-white">
+                                  Đã thu
+                                </button>
+                              )}
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -421,7 +418,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                       <strong className="text-base text-slate-900 tabular-nums whitespace-nowrap">{formatVnd(invoice.amount)}</strong>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      {needsClarification && (
+                      {needsClarification && activity.canEditReceipts !== false && (
                         <button type="button" onClick={() => {
                           setClarifyChoice('items');
                           setClarifyInvoiceId(invoice.id);
@@ -581,7 +578,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
         </div>
       )}
 
-      {hasPaymentAccount && activity.canSendZaloReminders && (
+      {canSharePayment && activity.paymentReady && activity.canSendZaloReminders && (
         <ZaloGroupReminderModal key={activity.id} activityId={activity.id} open={openZaloGroupActivityId === activity.id}
           onClose={() => setOpenZaloGroupActivityId(null)} />
       )}

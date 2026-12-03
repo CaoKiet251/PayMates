@@ -31,7 +31,6 @@ import { AiVoiceCreateActivityScreen } from './components/AiVoiceCreateActivityS
 import { AiVoiceWorkflowScreen } from './components/AiVoiceWorkflowScreen';
 import { AiInvoiceDraft, ActivityVoiceDraft, ActivityVoiceDraftPatch, ActivityVoiceWorkflowDraft, ActivityVoiceWorkflowDraftPatch, EMPTY_ACTIVITY_VOICE_DRAFT } from './agent/activityDraft';
 import { OcrAddInvoiceModal } from './components/OcrAddInvoiceModal';
-import { VietQrModal } from './components/VietQrModal';
 import { BootSkeleton } from './components/PageSkeletons';
 import { paymatesApi, ApiActivityDetail, ApiGroup, ApiPerson, ApiSummary, ApiError } from './api';
 import { AssistantDock } from './agent/AssistantDock';
@@ -41,7 +40,7 @@ import { AiAgentDock } from './agent/AiAgentDock';
 type ActivityTab = 'members' | 'invoices';
 type GroupsTab = 'groups' | 'identities';
 type NavigationSnapshot = {
-  screen: Exclude<ScreenId, 'auth'>;
+  screen: Exclude<ScreenId, 'auth' | 'public-view'>;
   selectedActivityId?: string;
   selectedInvoiceId?: string;
   activityTab?: ActivityTab;
@@ -81,7 +80,7 @@ function readNavigationSnapshot(): NavigationSnapshot {
     const raw = window.sessionStorage.getItem(NAVIGATION_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<NavigationSnapshot>;
-    const validScreens: ScreenId[] = ['overview', 'activity-detail', 'invoice-detail', 'groups', 'public-view'];
+    const validScreens: ScreenId[] = ['overview', 'activity-detail', 'invoice-detail', 'groups'];
     return {
       ...fallback,
       ...parsed,
@@ -123,7 +122,7 @@ function mapActivity(detail: ApiActivityDetail, summary: ApiSummary): Activity {
   const members = detailMembers.map<MemberSettlement>((member) => {
     const totals = summaryMembers.get(member.id);
     const paidStatus = (totals?.paidStatus || (member.role === 'organizer' ? 'organizer' : 'unpaid')) as MemberSettlement['paidStatus'];
-    return { id: member.id, name: member.name, initials: member.initials, phone: member.phone || '', role: member.role as 'organizer' | 'member', advancePaid: totals?.advancePaid || 0, shouldPay: totals?.shouldPay || 0, netBalance: totals?.netBalance || 0, amountDue: totals?.amountDue, active: member.status !== 'removed', paidStatus };
+    return { id: member.id, name: member.name, initials: member.initials, phone: member.phone || '', role: member.role as 'organizer' | 'member', advancePaid: totals?.advancePaid || 0, shouldPay: totals?.shouldPay || 0, netBalance: totals?.netBalance || 0, amountDue: totals?.amountDue, amountPaid: totals?.amountPaid, active: member.status !== 'removed', paidStatus };
   });
   if (members.length === 0 && detail.organizer?.id) {
     members.push({
@@ -139,9 +138,9 @@ function mapActivity(detail: ApiActivityDetail, summary: ApiSummary): Activity {
     });
   }
   const invoices = detail.invoices.map((invoice) => ({
-    id: invoice.id, code: invoice.code, title: invoice.title, merchantName: invoice.merchantName || undefined, amount: invoice.amount, imageUrl: invoice.imageUrl || undefined,
-    payerId: invoice.payerId, payerName: invoice.payerName, participantIds: invoice.participantIds, status: invoice.status as 'approved' | 'clarification', icon: 'receipt_long',
-    items: invoice.items.map((item) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participantIds, icon: 'restaurant' })),
+    id: invoice.id, code: invoice.code, title: invoice.title, merchantName: invoice.merchantName || undefined, amount: invoice.amount, imageUrl: invoice.imageUrl || undefined, hasImage: invoice.hasImage, timestamp: invoice.purchasedAt ?? undefined,
+    payerId: invoice.payerId, payerName: invoice.payerName, participantIds: invoice.participantIds, shares: invoice.shares, status: invoice.status as 'approved' | 'clarification', icon: 'receipt_long',
+    items: invoice.items.map((item) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participantIds, shares: item.shares, icon: 'restaurant' })),
   }));
   const advancePaid = members.reduce((sum, member) => sum + member.advancePaid, 0);
   const needToRecover = members.reduce((sum, member) => sum + (member.amountDue ?? 0), 0);
@@ -151,7 +150,7 @@ function mapActivity(detail: ApiActivityDetail, summary: ApiSummary): Activity {
     id: detail.id, title: detail.title, groupName: detail.description || 'Hoạt động PayMates', dateRange: detail.startsAt ? new Date(detail.startsAt).toLocaleDateString('vi-VN') : 'Chưa đặt ngày',
     organizerName: detail.organizer.name, organizerPhone: detail.organizer.phone || '', bankName: detail.bankName || '', bankAccount: detail.bankAccount || '', bankHolder: detail.bankHolder || '', shareSlug: `/p/${detail.id}`,
     status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary.totalCost, advancePaid, needToRecover, collectedAmount, canSendZaloReminders: detail.canSendZaloReminders,
-    canManagePaymentAccount: detail.canManagePaymentAccount, paymentReady: summary.paymentReady,
+    canManagePaymentAccount: detail.canManagePaymentAccount, paymentReady: summary.paymentReady, canEditReceipts: summary.canEditReceipts,
     settledCount: summary.settledCount, totalMembers: members.length, progressPercent: Math.round((summary.settledCount / Math.max(1, members.length)) * 100), members, invoices,
   };
 }
@@ -178,13 +177,12 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
 
   // Global Modals
   const [agent, setAgent] = useState<{ intent: 'create_activity' | 'add_invoice'; activityId?: string; minimized: boolean }>();
-  const [voiceEntryIntent, setVoiceEntryIntent] = useState<'assistant' | 'create_activity'>('assistant');
+  const [voiceEntryIntent, setVoiceEntryIntent] = useState<'assistant' | 'create_activity' | 'add_invoice'>('assistant');
   const [advancedVoiceAgent, setAdvancedVoiceAgent] = useState(false);
   const [voiceAgentRequest, setVoiceAgentRequest] = useState(0);
   const actorId = user?.id || '';
   const [ocrInitialText, setOcrInitialText] = useState('');
-  const [aiCreateOpen, setAiCreateOpen] = useState(false);
-  const [aiCreatePrompt, setAiCreatePrompt] = useState('');
+  const [activityCreate, setActivityCreate] = useState<{ mode: 'manual' | 'text'; prompt?: string }>();
   const [voiceCreateOpen, setVoiceCreateOpen] = useState(false);
   const [voiceActivityDraft, setVoiceActivityDraft] = useState<ActivityVoiceDraft>(EMPTY_ACTIVITY_VOICE_DRAFT);
   const [voiceWorkflowOpen, setVoiceWorkflowOpen] = useState(false);
@@ -194,17 +192,6 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   const [ocrOpen, setOcrOpen] = useState(false);
   const [ocrInitialFile, setOcrInitialFile] = useState<File | null>(null);
   const [ocrTargetActivityId, setOcrTargetActivityId] = useState<string>('dalat');
-
-  const [vietQr, setVietQr] = useState<{
-    isOpen: boolean;
-    amountText: string;
-    payerText: string;
-    memo?: string;
-  }>({
-    isOpen: false,
-    amountText: '2.240.000 ₫',
-    payerText: 'Nhóm du lịch Đà Lạt',
-  });
 
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
@@ -234,8 +221,8 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       setIsRestoringSession(true);
       try {
         const [detail, summary] = await Promise.all([
-          paymatesApi.activity(publicActivityId),
-          paymatesApi.summary(publicActivityId),
+          paymatesApi.activity(publicActivityId, undefined, 'public'),
+          paymatesApi.summary(publicActivityId, undefined, undefined, 'public'),
         ]);
         const publicActivity = mapActivity(detail, summary);
         setActivities([publicActivity]);
@@ -269,15 +256,14 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     setIsRestoringSession(true);
     try {
       const loadedActivities = await loadWorkspace();
-      const selectedActivity = snapshot.selectedActivityId && loadedActivities.some((item) => item.id === snapshot.selectedActivityId)
-        ? snapshot.selectedActivityId
-        : loadedActivities[0]?.id;
-      const selectedActivityData = loadedActivities.find((item) => item.id === selectedActivity);
-      const selectedInvoice = snapshot.selectedInvoiceId && selectedActivityData?.invoices.some((item) => item.id === snapshot.selectedInvoiceId)
-        ? snapshot.selectedInvoiceId
-        : selectedActivityData?.invoices[0]?.id;
-      if (selectedActivity) setSelectedActivityId(selectedActivity);
-      if (selectedInvoice) setSelectedInvoiceId(selectedInvoice);
+      const selectedActivity = snapshot.selectedActivityId
+        ? loadedActivities.find((item) => item.id === snapshot.selectedActivityId)
+        : loadedActivities[0];
+      const selectedInvoice = snapshot.selectedInvoiceId
+        ? selectedActivity?.invoices.find((item) => item.id === snapshot.selectedInvoiceId)
+        : selectedActivity?.invoices[0];
+      if (selectedActivity) setSelectedActivityId(selectedActivity.id);
+      if (selectedInvoice) setSelectedInvoiceId(selectedInvoice.id);
       const validScreen = snapshot.screen === 'activity-detail' && !selectedActivity
         ? 'overview'
         : snapshot.screen === 'invoice-detail' && (!selectedActivity || !selectedInvoice)
@@ -302,13 +288,11 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   useEffect(() => { void restoreSession(); }, [restoreSession]);
 
   useEffect(() => {
-    if (isRestoringSession || screen === 'auth') return;
+    if (isRestoringSession || publicActivityId || screen === 'auth' || screen === 'public-view') return;
     const snapshot: NavigationSnapshot = { screen, selectedActivityId, selectedInvoiceId, activityTab, groupsTab };
     try { window.sessionStorage.setItem(NAVIGATION_STORAGE_KEY, JSON.stringify(snapshot)); } catch { /* storage may be unavailable */ }
-    if (!publicActivityId && !window.location.pathname.startsWith('/p/')) {
-      const nextPath = adminPath(snapshot);
-      if (window.location.pathname !== nextPath) window.history.replaceState({}, '', nextPath);
-    }
+    const nextPath = adminPath(snapshot);
+    if (window.location.pathname !== nextPath) window.history.replaceState(window.history.state, '', nextPath);
   }, [isRestoringSession, screen, selectedActivityId, selectedInvoiceId, activityTab, groupsTab, publicActivityId]);
 
   const notify = useCallback(
@@ -332,27 +316,13 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     currentActivity?.invoices[0];
 
   const handleOpenActivityDetail = async (activityId: string) => {
-    setSelectedActivityId(activityId);
     try {
       const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
       setActivities((prev) => prev.map((activity) => activity.id === activityId ? mapActivity(detail, summary) : activity));
+      setSelectedActivityId(activityId);
+      setScreen('activity-detail');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không tải được hoạt động.', 'error', 'error');
-    }
-    setScreen('activity-detail');
-  };
-
-  const handleOpenPublicView = async (activityId: string) => {
-    const activity = activities.find((item) => item.id === activityId);
-    if (!activity) return;
-    try {
-      const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
-      setActivities((previous) => previous.map((item) => item.id === activityId ? mapActivity(detail, summary) : item));
-      window.history.pushState({}, '', activity.shareSlug);
-      setSelectedActivityId(activityId);
-      setScreen('public-view');
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Không tải được bảng quyết toán.', 'error', 'error');
     }
   };
 
@@ -361,11 +331,29 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     setScreen('invoice-detail');
   };
 
-  const handleCreateActivity = async (newActivity: Activity, options: { groupId?: string; startsAt?: string }) => {
+  const handleCreateActivity = async (newActivity: Activity, options: { groupId?: string; startsAt?: string; clientRequestId: string }) => {
     const organizer = user ?? (await paymatesApi.me()).person;
     const personIdByUiId = new Map<string, string>();
     const personIdByName = new Map(savedIdentities.map((person) => [person.name.trim().toLowerCase(), person.id]));
     personIdByName.set((organizer.name || organizer.displayName).trim().toLowerCase(), organizer.id);
+    const input = { title: newActivity.title, description: newActivity.groupName, ...options };
+    if (newActivity.invoices.length === 0) {
+      const personIds = new Set<string>();
+      const newMemberNames: string[] = [];
+      for (const member of newActivity.members) {
+        if (member.role === 'organizer') continue;
+        const id = personIdByName.get(member.name.trim().toLowerCase());
+        if (!id) newMemberNames.push(member.name);
+        else if (id !== organizer.id) personIds.add(id);
+      }
+      const created = await paymatesApi.createActivity({
+        ...input, personIds: [...personIds], newMemberNames: newMemberNames.length ? newMemberNames : undefined,
+      });
+      syncCreatedActivity({ ...created, startsAt: options.startsAt, description: input.description });
+      setSelectedActivityId(created.id);
+      setScreen('overview');
+      return;
+    }
     for (const member of newActivity.members) {
       const name = member.name.trim().toLowerCase();
       let personId = member.role === 'organizer' ? organizer.id : personIdByName.get(name);
@@ -392,11 +380,15 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       items: invoice.items.map((item) => ({ name: item.name, amount: item.amount, participantIds: resolveParticipantIds(item.participantIds) })),
     }));
     const personIds = [...new Set(personIdByUiId.values())].filter((id) => id !== organizer.id);
-    const created = await paymatesApi.createActivity({ title: newActivity.title, description: newActivity.groupName, ...options, personIds, receipts, clientRequestId: crypto.randomUUID() });
-    const [detail, summary] = await Promise.all([paymatesApi.activity(created.id), paymatesApi.summary(created.id)]);
-    const persisted = mapActivity(detail, summary);
-    setActivities((prev) => [persisted, ...prev]);
-    setSelectedActivityId(persisted.id);
+    const created = await paymatesApi.createActivity({ ...input, personIds, receipts });
+    try {
+      const [detail, summary] = await Promise.all([paymatesApi.activity(created.id), paymatesApi.summary(created.id)]);
+      const persisted = mapActivity(detail, summary);
+      setActivities((current) => [persisted, ...current.filter(({ id }) => id !== created.id)]);
+    } catch {
+      syncCreatedActivity({ ...created, startsAt: options.startsAt, description: input.description });
+    }
+    setSelectedActivityId(created.id);
     setScreen('overview');
   };
 
@@ -435,6 +427,17 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       setScreen('activity-detail');
     }
     return true;
+  };
+
+  const handleFinishActivity = async (activityId: string) => {
+    try {
+      const finished = await paymatesApi.finishActivity(activityId);
+      setActivities((current) => current.map((item) => item.id === activityId ? { ...item, ...finished } : item));
+      refreshAgentActivity(activityId);
+      notify(finished.status === 'completed' ? 'Đã kết thúc hoạt động. Không còn khoản cần thu.' : 'Đã kết thúc hoạt động. Bạn có thể chuẩn bị quyết toán.', 'check_circle', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không kết thúc được hoạt động.', 'error', 'error');
+    }
   };
 
   const handleMarkMemberPaid = async (activityId: string, memberId: string) => {
@@ -486,11 +489,12 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     if (!invoice) return;
     const item = invoice.items.find((entry) => entry.id === itemId);
     if (!item) return;
-    const nextItemIds = item.participantIds.includes(memberId) ? item.participantIds.filter((id) => id !== memberId) : [...item.participantIds, memberId];
+    if (item.shares) return;
+    const selected = item.participantIds.length ? item.participantIds : invoice.participantIds;
+    const nextItemIds = selected.includes(memberId) ? selected.filter((id) => id !== memberId) : [...selected, memberId];
     if (nextItemIds.length === 0) { notify('Mỗi món phải có ít nhất 1 người chịu chi phí.', 'warning', 'error'); return; }
-    const nextItems = invoice.items.map((entry) => entry.id === itemId ? { ...entry, participantIds: nextItemIds } : entry);
     try {
-      await paymatesApi.updateReceipt(invoiceId, { participantIds: Array.from(new Set(nextItems.flatMap((entry) => entry.participantIds))), items: nextItems.map((entry) => ({ name: entry.name, amount: entry.amount, participantIds: entry.participantIds })) });
+      await paymatesApi.updateReceipt(invoiceId, { itemAllocations: [{ itemId, participantIds: nextItemIds }] });
       const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
       setActivities((prev) => prev.map((entry) => entry.id === activityId ? mapActivity(detail, summary) : entry));
     } catch (error) {
@@ -577,8 +581,9 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
           <div className="fixed inset-x-4 top-1/2 z-[60] mx-auto max-w-md -translate-y-1/2 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl">
             <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-700"><span className="material-symbols-outlined">cloud_off</span></div>
             <h2 className="font-headline text-lg font-semibold text-slate-900">Dữ liệu chưa sẵn sàng</h2>
-            <p className="mt-2 text-sm text-slate-500">Kiểm tra kết nối rồi thử tải lại workspace.</p>
+            <p className="mt-2 text-sm text-slate-500">{bootError}</p>
             <button type="button" onClick={() => void restoreSession()} className="mt-5 rounded-xl bg-[#00463b] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0d5f52]">Thử lại</button>
+            {publicActivityId && <a href="/app" className="mt-3 block text-sm font-semibold text-primary-container">Về PayMates</a>}
           </div>
         )}
       </div>
@@ -611,7 +616,7 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       : { intent: activityId ? 'add_invoice' : 'create_activity', activityId, minimized: false });
   };
 
-  const openVoiceAgent = (entryIntent: 'assistant' | 'create_activity') => {
+  const openVoiceAgent = (entryIntent: 'assistant' | 'create_activity' | 'add_invoice') => {
     setVoiceEntryIntent(entryIntent);
     setAdvancedVoiceAgent(false);
     setVoiceAgentRequest((request) => request + 1);
@@ -718,11 +723,10 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       const invoice = activities.flatMap((activity) => activity.invoices || []).find((item) => item.id === invoiceId);
       const allocations = Array.isArray(payload.allocations) ? payload.allocations : [];
       if (!invoice || allocations.length === 0) throw new Error('Thiếu dữ liệu phân bổ món trong hóa đơn.');
-      const items = invoice.items.map((item) => {
-        const allocation = allocations.find((entry: any) => entry?.itemId === item.id);
-        return { name: item.name, amount: item.amount, participantIds: Array.isArray(allocation?.participantIds) ? allocation.participantIds : item.participantIds };
-      });
-      await paymatesApi.updateReceipt(invoiceId, { participantIds: Array.from(new Set(items.flatMap((item) => item.participantIds))), items });
+      const itemAllocations = allocations.filter((entry) => entry && invoice.items.some((item) => item.id === entry.itemId)
+        && Array.isArray(entry.participantIds)).map(({ itemId, participantIds, shares }) => ({ itemId, participantIds, shares }));
+      if (!itemAllocations.length) throw new Error('Không tìm được món cần chia.');
+      await paymatesApi.updateReceipt(invoiceId, { itemAllocations });
     } else if (['update_invoice', 'update_receipt', 'resolve_clarification'].includes(normalizedAction)) {
       const invoiceId = String(payload.invoiceId || '');
       if (!invoiceId) throw new Error('Chưa xác định được hóa đơn cần cập nhật.');
@@ -736,7 +740,7 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       const activityId = String(payload.activityId || selectedActivityId || '');
       const memberId = String(payload.memberId || payload.debtorId || '');
       if (!activityId || !memberId) throw new Error('Thiếu activityId hoặc memberId để gửi nhắc thanh toán.');
-      await paymatesApi.sendZaloReminder({ activityId, memberId, text: String(payload.text || 'Bạn vui lòng hoàn tất thanh toán trên PayMates nhé.') });
+      await paymatesApi.sendZaloReminder({ activityId, memberId, text: String(payload.text || 'Chào bạn! Khi tiện, bạn xem và thanh toán phần chi phí của mình trên PayMates nhé. Cảm ơn bạn!') });
     } else {
       throw new Error(`AI chưa được cấp quyền thực hiện thao tác: ${action}.`);
     }
@@ -793,13 +797,26 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   const handleAgentOpenSurface = (surface: string, activityId?: string | null, invoiceId?: string | null) => {
     if (activityId) setSelectedActivityId(activityId);
     if (invoiceId) setSelectedInvoiceId(invoiceId);
-    if (surface === 'create_activity') { setScreen('overview'); setAiCreateOpen(false); setVoiceWorkflowOpen(false); setVoiceWorkflowDraft(null); setVoiceActivityDraft({ ...EMPTY_ACTIVITY_VOICE_DRAFT }); setVoiceCreateOpen(true); return; }
+    if (surface === 'create_activity') { setScreen('overview'); setActivityCreate(undefined); setVoiceWorkflowOpen(false); setVoiceWorkflowDraft(null); setVoiceActivityDraft({ ...EMPTY_ACTIVITY_VOICE_DRAFT }); setVoiceCreateOpen(true); return; }
     if (surface !== 'groups' && surface !== 'create_activity') {
       const labels: Record<string, string> = { update_activity: 'Cập nhật hoạt động', add_invoice: 'Thêm hóa đơn', update_invoice: 'Cập nhật hóa đơn', split_invoice: 'Chia hóa đơn', resolve_clarification: 'Làm rõ phân bổ', settlement: 'Quyết toán', send_reminder: 'Nhắc thanh toán' };
       setVoiceWorkflowDraft({ surface: surface as ActivityVoiceWorkflowDraft['surface'], title: labels[surface] || 'PayMates AI', fields: [], missing: [], transcript: '', phase: 'collecting' });
       setVoiceWorkflowOpen(true);
     }
-    if (surface === 'add_invoice') { setAiInvoiceDraft(null); if (activityId) setOcrTargetActivityId(activityId); setScreen('activity-detail'); setOcrOpen(true); return; }
+    if (surface === 'add_invoice') {
+      const activity = activities.find((item) => item.id === (activityId || selectedActivityId));
+      if (activity?.status === 'settlement' || activity?.status === 'completed') {
+        setVoiceWorkflowOpen(false);
+        setVoiceWorkflowDraft(null);
+        notify('Hoạt động đã kết thúc và không nhận thêm hóa đơn.', 'error', 'error');
+        return;
+      }
+      setAiInvoiceDraft(null);
+      setOcrTargetActivityId(activityId || selectedActivityId);
+      setScreen('activity-detail');
+      setOcrOpen(true);
+      return;
+    }
     if (surface === 'groups') { setScreen('groups'); return; }
     if (surface === 'settlement') setScreen('activity-detail');
     if (surface === 'update_invoice') setScreen('invoice-detail');
@@ -808,16 +825,19 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   return (
     <>
       {voiceAgentRequest > 0 && screen !== 'auth' && screen !== 'public-view' && !isRestoringSession && (
-        <AssistantDock actorId={actorId} entryIntent={voiceEntryIntent} suspended={advancedVoiceAgent}
+        <AssistantDock openRequest={voiceAgentRequest} actorId={actorId} entryIntent={voiceEntryIntent} suspended={advancedVoiceAgent}
           visibleActivityId={screen === 'activity-detail' || screen === 'invoice-detail' ? currentActivity?.id : undefined}
           visibleActivityTitle={screen === 'activity-detail' || screen === 'invoice-detail' ? currentActivity?.title : undefined}
-          onClose={closeVoiceAgent} onOpenActivity={(activityId) => openAgentResult({ activityId })}
+          visibleInvoiceId={screen === 'invoice-detail' ? currentInvoice?.id : undefined}
+          invoiceActivityId={voiceEntryIntent === 'add_invoice' ? currentActivity?.id : undefined}
+          activities={activities}
+          onClose={closeVoiceAgent} onOpenActivity={(activityId, invoiceId) => openAgentResult({ activityId, invoiceId })}
           onCreated={syncCreatedActivity} onActivityChanged={refreshAgentActivity} onAdvanced={() => setAdvancedVoiceAgent(true)} />
       )}
       {voiceAgentRequest > 0 && advancedVoiceAgent && screen !== 'auth' && screen !== 'public-view' && !isRestoringSession && <AiAgentDock openRequest={voiceAgentRequest} onClose={returnToAssistant} onUseText={() => {
         closeVoiceAgent();
         openAgent(screen === 'activity-detail' || screen === 'invoice-detail' ? currentActivity?.id : undefined);
-      }} context={{ entryIntent: voiceEntryIntent, screen, activities, groups: savedGroups, identities: savedIdentities, selectedActivityId, selectedInvoiceId, invoiceDraft: aiInvoiceDraft }} userName={userName} onOpenSurface={handleAgentOpenSurface} onExecuteAction={handleAgentAction} onActivityDraftPatch={applyVoiceActivityDraftPatch} onActivityDraftTranscript={(transcript) => voiceCreateOpen ? applyVoiceActivityDraftPatch({ transcript }) : applyVoiceWorkflowDraftPatch({ transcript })} onWorkflowDraftPatch={applyVoiceWorkflowDraftPatch} />}
+      }} context={{ entryIntent: voiceEntryIntent === 'add_invoice' ? 'assistant' : voiceEntryIntent, screen, activities, groups: savedGroups, identities: savedIdentities, selectedActivityId, selectedInvoiceId, invoiceDraft: aiInvoiceDraft }} userName={userName} onOpenSurface={handleAgentOpenSurface} onExecuteAction={handleAgentAction} onActivityDraftPatch={applyVoiceActivityDraftPatch} onActivityDraftTranscript={(transcript) => voiceCreateOpen ? applyVoiceActivityDraftPatch({ transcript }) : applyVoiceWorkflowDraftPatch({ transcript })} onWorkflowDraftPatch={applyVoiceWorkflowDraftPatch} />}
       {screen === 'auth' && (
         <AuthScreen
           onLoginSuccess={async (name, credentials) => {
@@ -850,27 +870,22 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
           onLogout={handleLogout}
           onOpenAgent={() => openVoiceAgent('assistant')}
           onOpenActivityDetail={handleOpenActivityDetail}
-          onOpenAiCreate={() => openVoiceAgent('create_activity')}
-          onOpenVietQr={(amountText, payerText, memo) =>
-            setVietQr({ isOpen: true, amountText, payerText, memo })
-          }
+          onCreateActivity={() => setActivityCreate({ mode: 'manual' })}
           onNotify={notify}
         />
       )}
 
       {screen === 'activity-detail' && currentActivity && (
         <ActivityDetailScreen
+          key={currentActivity.id}
           userName={userName}
           activity={currentActivity}
           onNavigate={setScreen}
           onLogout={handleLogout}
           onOpenAgent={() => openVoiceAgent('assistant')}
           onOpenInvoiceDetail={handleOpenInvoiceDetail}
-          onOpenAddInvoice={() => openAgent(currentActivity.id)}
-          onOpenPublicView={() => handleOpenPublicView(currentActivity.id)}
-          onOpenVietQr={(amountText, payerText, memo) =>
-            setVietQr({ isOpen: true, amountText, payerText, memo })
-          }
+          onOpenAddInvoice={() => openVoiceAgent('add_invoice')}
+          onFinishActivity={() => handleFinishActivity(currentActivity.id)}
           onMarkMemberPaid={handleMarkMemberPaid}
           onSavePaymentAccount={async (account) => {
             await paymatesApi.updateActivity(currentActivity.id, account);
@@ -951,13 +966,7 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       {screen === 'public-view' && currentActivity && (
         <PublicViewScreen
           activity={currentActivity}
-          onNavigate={(nextScreen) => {
-            if (publicActivityId && nextScreen === 'activity-detail') {
-              window.location.assign(`/app/activities/${encodeURIComponent(currentActivity.id)}`);
-              return;
-            }
-            setScreen(nextScreen);
-          }}
+          hasWorkspaceSession={Boolean(window.localStorage.getItem('paymates_access_token'))}
           onNotify={notify}
         />
       )}
@@ -982,17 +991,16 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
               setOcrInitialText(prompt);
               setOcrOpen(true);
             } else {
-              setAiCreatePrompt(prompt);
-              setAiCreateOpen(true);
+              setActivityCreate({ mode: 'text', prompt });
             }
           }}
         />
       )}
 
-      {/* Global AI Create Activity Modal */}
-      {aiCreateOpen && <AiCreateActivityModal
-        onClose={() => setAiCreateOpen(false)}
-        initialPrompt={aiCreatePrompt}
+      {activityCreate && <AiCreateActivityModal
+        onClose={() => setActivityCreate(undefined)}
+        initialMode={activityCreate.mode}
+        initialPrompt={activityCreate.prompt}
         userName={userName}
         savedGroups={savedGroups}
         savedIdentities={savedIdentities}
@@ -1028,19 +1036,6 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
             phase: 'processing',
           });
         }}
-      />}
-
-      {/* Global VietQR Modal */}
-      {currentActivity && <VietQrModal
-        isOpen={vietQr.isOpen}
-        onClose={() => setVietQr((prev) => ({ ...prev, isOpen: false }))}
-        amountText={vietQr.amountText}
-        payerText={vietQr.payerText}
-        bankName={currentActivity.bankName}
-        accountNumber={currentActivity.bankAccount}
-        accountHolder={currentActivity.bankHolder}
-        memo={vietQr.memo || 'PAYMATES DALAT'}
-        onNotify={(msg, icon) => notify(msg, icon, 'success')}
       />}
 
       {/* Global Toast Notification */}

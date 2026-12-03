@@ -2,7 +2,7 @@
   "name": "paymates",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": ["apps/*", "packages/*"],
   "engines": {
     "node": ">=24.11.0"
   },

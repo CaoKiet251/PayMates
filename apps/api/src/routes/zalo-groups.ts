@@ -5,6 +5,7 @@ import { env } from "../config/env.js";
 import { Prisma, type Activity } from "../generated/client.js";
 import { isZaloLinkConfigured, sendZaloMessage, ZaloBotError } from "../integrations/zalo.js";
 import { prisma } from "../lib/prisma.js";
+import { activitySummary, settlementNotReady } from "./settlements.js";
 import { getActor, hashToken, notFound, readBody, unauthorized } from "./shared.js";
 
 export const zaloGroupRoutes = new Hono();
@@ -23,7 +24,9 @@ type Delivery = z.infer<typeof deliverySchema>;
 
 function groupReminderText(activity: Pick<Activity, "id" | "title">) {
   const url = new URL(`/p/${activity.id}`, env.API_WEB_ORIGIN || "http://localhost:3000");
-  return `PayMates · Quyết toán ${activity.title}\nMọi người xem bảng quyết toán và phần thanh toán của mình tại ${url.href}`;
+  return `Chào cả nhóm! Chi phí cho “${activity.title}” đã được tổng hợp trên PayMates.
+Mọi người xem phần thanh toán của mình ở đường dẫn bên dưới nhé. Cảm ơn cả nhóm!
+${url.href}`;
 }
 
 export function zaloGroupView(activity: Pick<Activity, "id" | "title" | "zaloGroupChatId" | "zaloGroupLinkId" | "zaloGroupCodeExpiresAt">) {
@@ -117,6 +120,7 @@ async function claimReminder(activityId: string, actorId: string, input: z.infer
     if (!activity.zaloGroupChatId || activity.zaloGroupLinkId !== input.linkId || hashToken(text) !== input.previewHash) {
       return { kind: "stale" } as const;
     }
+    if (!(await activitySummary(activityId, actorId, tx))?.paymentReady) return { kind: "not-ready" } as const;
     await tx.activityEvent.create({ data: { id: input.requestId, activityId, actorId, type: reminderEventType, payload: { status: "sending" } } });
     return { kind: "claimed", chatId: activity.zaloGroupChatId, text } as const;
   });
@@ -135,6 +139,7 @@ zaloGroupRoutes.post(`${activityPath}/group-reminder`, async (c) => {
     throw error;
   });
   if (claim.kind === "not-found") return notFound(c);
+  if (claim.kind === "not-ready") return settlementNotReady(c);
   if (claim.kind === "conflict") return c.json({ code: "ZALO_REQUEST_CONFLICT", message: "Mã yêu cầu đã được sử dụng." }, 409);
   if (claim.kind === "stale") return c.json({ code: "ZALO_GROUP_CHANGED", message: "Nhóm hoặc nội dung đã thay đổi. Vui lòng xem lại trước khi gửi." }, 409);
   if (claim.kind === "existing") return c.json(claim.delivery, claim.delivery.status === "sending" ? 202 : 200);

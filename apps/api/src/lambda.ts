@@ -2,7 +2,7 @@ import { handle, type LambdaEvent, type LambdaContext } from "hono/aws-lambda";
 import { z } from "zod";
 import { databaseUrl, readSecret } from "./config/aws.js";
 
-async function initialize() {
+async function initializeEnvironment() {
   if (process.env.DATABASE_SECRET_ARN) {
     const [url, integrations] = await Promise.all([
       databaseUrl(new URLSearchParams({
@@ -14,11 +14,24 @@ async function initialize() {
       readSecret(process.env.INTEGRATIONS_SECRET_ARN, z.record(z.string(), z.string()))
     ]);
     process.env.DATABASE_URL = url;
-    for (const key of ["OPENAI_API_KEY", "OPENAI_LLM_MODEL", "OPENAI_TRANSCRIBE_MODEL", "OPENAI_MAX_AUDIO_BYTES", "OPENAI_REALTIME_ENABLED", "OPENAI_REALTIME_MODEL", "OPENAI_REALTIME_VOICE", "ZALO_BOT_TOKEN", "ZALO_WEBHOOK_SECRET"]) {
+    for (const key of ["OPENAI_API_KEY", "OPENAI_LLM_MODEL", "OPENAI_LLM_SERVICE_TIER", "OPENAI_TRANSCRIBE_MODEL", "OPENAI_MAX_AUDIO_BYTES", "OPENAI_REALTIME_ENABLED", "OPENAI_REALTIME_MODEL", "OPENAI_REALTIME_VOICE", "OPENAI_REALTIME_SPEED", "ZALO_BOT_TOKEN", "ZALO_WEBHOOK_SECRET"]) {
       if (integrations[key]) process.env[key] = integrations[key];
     }
   }
 
+}
+
+let environmentReady: ReturnType<typeof initializeEnvironment> | undefined;
+function ensureEnvironment() {
+  environmentReady ??= initializeEnvironment().catch((error: unknown) => {
+    environmentReady = undefined;
+    throw error;
+  });
+  return environmentReady;
+}
+
+async function initialize() {
+  await ensureEnvironment();
   const { default: app } = await import("./app.js");
   return handle(app);
 }
@@ -30,4 +43,18 @@ export async function handler(event: LambdaEvent, context: LambdaContext) {
     throw error;
   });
   return (await ready)(event, context);
+}
+
+export async function jobsHandler(event: { task?: "maintenance"; Records?: Array<{ body: string; messageId: string }> }) {
+  await ensureEnvironment();
+  const { deliverPersonalReminder, requeuePersonalReminders } = await import("./routes/zalo-personal-reminders.js");
+  if (event.task === "maintenance") {
+    const { cleanReceiptImages } = await import("./routes/receipt-images.js");
+    await Promise.all([cleanReceiptImages(), requeuePersonalReminders()]);
+    return;
+  }
+  const records = event.Records ?? [];
+  const results = await Promise.allSettled(records.map(({ body }) => deliverPersonalReminder(z.uuid().parse(body))));
+  return { batchItemFailures: results.flatMap((result, index) =>
+    result.status === "rejected" ? [{ itemIdentifier: records[index]!.messageId }] : []) };
 }

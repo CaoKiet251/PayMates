@@ -9,16 +9,14 @@ FROM base AS deps
 
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
-COPY apps/web/package.json apps/web/package.json
-RUN npm install --ignore-scripts
+COPY packages/vietqr packages/vietqr
+RUN npm ci --workspace @paymates/api --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
+  && npm cache clean --force
 
 FROM deps AS builder
 
-COPY . .
-# Restore workspace links after copying the source tree. This keeps Prisma's
-# CLI and the generated client available in the builder image.
-RUN npm install --ignore-scripts
-RUN npm run prisma:generate --workspace @paymates/api
+COPY tsconfig.base.json ./
+COPY apps/api/ apps/api/
 RUN npm run build --workspace @paymates/api
 
 FROM base AS runner
@@ -34,5 +32,6 @@ COPY --from=builder /app/apps/api/dist apps/api/dist
 COPY --from=builder /app/apps/api/prisma apps/api/prisma
 COPY --from=builder /app/apps/api/prisma7.config.ts apps/api/prisma7.config.ts
 COPY --from=deps /app/node_modules node_modules
+COPY --from=deps /app/packages/vietqr packages/vietqr
 
 CMD ["node", "apps/api/dist/server.js"]

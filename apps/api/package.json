@@ -19,8 +19,12 @@
     "prisma:format": "prisma format --schema prisma/schema.prisma"
   },
   "dependencies": {
+    "@paymates/vietqr": "0.1.0",
     "@aws-sdk/client-lambda": "3.1182.0",
+    "@aws-sdk/client-s3": "^3.1182.0",
     "@aws-sdk/client-secrets-manager": "3.1182.0",
+    "@aws-sdk/client-sqs": "^3.1182.0",
+    "@aws-sdk/s3-request-presigner": "^3.1182.0",
     "@hono/node-server": "^1.19.0",
     "@hono/zod-openapi": "^1.6.3",
     "@prisma/adapter-pg": "7.10.1",
@@ -28,10 +32,13 @@
     "dotenv": "^16.4.7",
     "hono": "^4.9.0",
     "pg": "^8.16.3",
+    "pngjs": "7.0.0",
+    "qrcode-generator": "2.0.4",
     "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/pngjs": "6.0.5",
     "@types/pg": "^8.15.5",
     "prisma": "7.10.1",
     "tsx": "^4.20.0",

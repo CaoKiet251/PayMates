@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { paymatesApi } from '../api';
+import { formatVndForSpeech } from './speechMoney';
 
 type VoiceStatus = 'connecting' | 'listening' | 'speaking' | 'error';
 type VoiceEvents = {
@@ -42,7 +43,7 @@ export function useAssistantVoice(enabled: boolean, events: VoiceEvents, attempt
     setStatus('speaking');
     send({ type: 'response.create', response: {
       output_modalities: ['audio'], conversation: 'none', input: [], tool_choice: 'none',
-      instructions: `Đọc nội dung chuỗi sau bằng tiếng Việt. Bỏ dấu ngoặc kép bao quanh, ngừng sau câu cuối. ${JSON.stringify(text)}`,
+      instructions: `Đọc nguyên văn chuỗi sau bằng tiếng Việt với nhịp tự nhiên. Giữ nguyên số tiền đã viết bằng chữ và đơn vị đồng. Bỏ dấu ngoặc kép bao quanh và ngừng sau câu cuối. ${JSON.stringify(formatVndForSpeech(text))}`,
     } });
   }, [interrupt, send]);
 

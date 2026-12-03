@@ -2,6 +2,7 @@ import { z } from "zod";
 import { env } from "../config/env.js";
 import { integrationFetch } from "../integrations/transport.js";
 import { createHash } from "node:crypto";
+import { vndInputInstruction } from "./assistantPrompt.js";
 
 export class AiProviderError extends Error {
   constructor(public readonly code: string, message: string, public readonly status = 503) {
@@ -19,7 +20,13 @@ export async function createRealtimeClientSecret(actorId: string) {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "OpenAI-Safety-Identifier": safetyIdentifier },
     signal: AbortSignal.timeout(8_000),
-    body: JSON.stringify({ session: { type: "realtime", model: env.OPENAI_REALTIME_MODEL, audio: { output: { voice: env.OPENAI_REALTIME_VOICE } } } }),
+    body: JSON.stringify({
+      session: {
+        type: "realtime",
+        model: env.OPENAI_REALTIME_MODEL,
+        audio: { output: { voice: env.OPENAI_REALTIME_VOICE, speed: env.OPENAI_REALTIME_SPEED } },
+      },
+    }),
   });
   const body = await response.json().catch(() => null) as any;
   if (!response.ok || typeof body?.value !== "string") throw new AiProviderError("AI_PROVIDER_ERROR", body?.error?.message || "Không thể khởi tạo phiên voice AI.");
@@ -47,7 +54,7 @@ export async function callAssistantModel(input: Record<string, unknown>, signal:
   const response = await integrationFetch(`${API_URL}/responses`, {
     method: "POST", signal,
     headers: { Authorization: `Bearer ${requireKey()}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: env.OPENAI_LLM_MODEL, store: false, ...input }),
+    body: JSON.stringify({ model: env.OPENAI_LLM_MODEL, service_tier: env.OPENAI_LLM_SERVICE_TIER, store: false, ...input }),
   });
   if (!response.ok) throw new AiProviderError("AI_PROVIDER_ERROR", "Trợ lý chưa nhận được phản hồi từ AI.");
   return response.json();
@@ -61,6 +68,7 @@ async function callResponses(input: unknown, schemaName: string, schema: Record<
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: env.OPENAI_LLM_MODEL,
+      service_tier: env.OPENAI_LLM_SERVICE_TIER,
       input,
       text: { format: { type: "json_schema", name: schemaName, strict: true, schema } },
     }),
@@ -140,7 +148,7 @@ export const activityDraftSchema = {
 
 export async function parseActivity(prompt: string, context: { groupId?: string; selectedMemberNames?: string[] }) {
   return callResponses(
-    `Phân tích yêu cầu tạo activity PayMates bằng tiếng Việt. Chỉ trích xuất dữ liệu có trong yêu cầu, không tự bịa số tiền. Người dùng đã chọn thành viên (có thể rỗng): ${JSON.stringify(context.selectedMemberNames || [])}. GroupId: ${context.groupId || "không có"}. Yêu cầu: ${prompt}`,
+    `Phân tích yêu cầu tạo activity PayMates bằng tiếng Việt. Chỉ trích xuất dữ liệu có trong yêu cầu, không tự bịa số tiền. ${vndInputInstruction} Người dùng đã chọn thành viên (có thể rỗng): ${JSON.stringify(context.selectedMemberNames || [])}. GroupId: ${context.groupId || "không có"}. Yêu cầu: ${prompt}`,
     "paymates_activity_draft",
     activityDraftSchema,
   );
@@ -156,7 +164,7 @@ const receiptDraftSchema = {
 } as const;
 
 export async function parseReceiptText(transcript: string) {
-  return callResponses(`Phân tích mô tả hóa đơn tiếng Việt thành dữ liệu hóa đơn. Không tự bịa món hoặc số tiền. Mô tả: ${transcript}`, "paymates_receipt_draft", receiptDraftSchema);
+  return callResponses(`Phân tích mô tả hóa đơn tiếng Việt thành dữ liệu hóa đơn. Không tự bịa món hoặc số tiền. ${vndInputInstruction} Mô tả: ${transcript}`, "paymates_receipt_draft", receiptDraftSchema);
 }
 
 export async function parseReceiptImage(file: File) {
@@ -172,7 +180,7 @@ export async function parseReceiptImage(file: File) {
   const bytes = Buffer.from(await file.arrayBuffer());
   const dataUrl = `data:${file.type};base64,${bytes.toString("base64")}`;
   return callResponses([{ role: "user", content: [
-    { type: "input_text", text: "Đọc hóa đơn trong ảnh và trả về dữ liệu có cấu trúc. Không tự bịa dữ liệu không nhìn thấy." },
+    { type: "input_text", text: `Đọc hóa đơn trong ảnh và trả về dữ liệu có cấu trúc. Không tự bịa dữ liệu không nhìn thấy. ${vndInputInstruction} Nếu ảnh ghi đơn vị là nghìn đồng, nhân số trong cột đó với 1000 đúng một lần. Nếu giá chỉ ghi bằng ngoại tệ, trả amount=0, items=[] và nêu tiền tệ trong warnings.` },
     { type: "input_image", image_url: dataUrl },
   ] }], "paymates_receipt_draft", receiptDraftSchema);
 }
@@ -227,8 +235,8 @@ export async function parseAgentTurn(input: z.infer<typeof agentTurnInput>, sign
   const result = await callResponses([
     { role: "developer", content: [
       "Trích xuất thay đổi cho bản nháp PayMates từ lời tiếng Việt. Đọc mọi trường trong cùng lượt.",
-      "Chỉ trả trường người dùng muốn điền hoặc sửa trong lượt này. Null nghĩa là giữ giá trị bản nháp.",
-      "Chuyển số tiền đã nêu sang VND nguyên (185k = 185000, 1,2 triệu = 1200000). Không đoán tiền hoặc người trả.",
+      "Chỉ trả trường người dùng muốn điền hoặc sửa trong lượt này. Null nghĩa là giữ giá trị bản nháp. Không đoán tiền hoặc người trả.",
+      vndInputInstruction,
       "Giữ nguyên tên người được nhắc. Với 'mình' hoặc 'tôi', trả đúng cụm đó. Không thêm thành viên mặc định.",
       "Chỉ đặt allParticipants=true khi người dùng yêu cầu cả nhóm/mọi người. Nếu liệt kê người, trả danh sách và không đặt cờ đó.",
       "Khi sửa danh sách, trả danh sách đầy đủ sau thay đổi, dựa trên bản nháp. Khi không đổi, trả null.",

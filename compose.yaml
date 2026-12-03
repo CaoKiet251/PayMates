@@ -42,18 +42,28 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-paymates}:${POSTGRES_PASSWORD:-paymates}@postgres:5432/${POSTGRES_DB:-paymates}?schema=public
       OPENAI_API_KEY:
       OPENAI_LLM_MODEL:
+      OPENAI_LLM_SERVICE_TIER:
       OPENAI_TRANSCRIBE_MODEL:
       OPENAI_MAX_AUDIO_BYTES:
       OPENAI_REALTIME_ENABLED:
       OPENAI_REALTIME_MODEL:
       OPENAI_REALTIME_VOICE:
+      OPENAI_REALTIME_SPEED:
       ZALO_BOT_TOKEN: ${ZALO_BOT_TOKEN:-}
       ZALO_WEBHOOK_SECRET: ${ZALO_WEBHOOK_SECRET:-}
+      RECEIPT_IMAGE_BUCKET: ${RECEIPT_IMAGE_BUCKET:-${DOCUMENT_BUCKET:-paymates-documents}}
+      RECEIPT_IMAGE_ENDPOINT: ${RECEIPT_IMAGE_ENDPOINT-http://receipt-storage:8333}
+      RECEIPT_IMAGE_BROWSER_ENDPOINT: ${RECEIPT_IMAGE_BROWSER_ENDPOINT-http://localhost:${RECEIPT_IMAGE_LOCAL_PORT:-8333}}
+      AWS_REGION: ${AWS_REGION:-ap-southeast-1}
+      AWS_ACCESS_KEY_ID: ${RECEIPT_IMAGE_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${RECEIPT_IMAGE_SECRET_ACCESS_KEY:-test}
     ports:
       - "3001:3001"
     depends_on:
       migrate:
         condition: service_completed_successfully
+      receipt-storage:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 5s
@@ -76,8 +86,26 @@ services:
       api:
         condition: service_healthy
 
+  receipt-storage:
+    image: chrislusf/seaweedfs:4.56
+    # Smaller volumes leave room for both metadata and receipt data on local Docker disks.
+    command: ["mini", "-dir=/data", "-ip.bind=0.0.0.0", "-master.volumeSizeLimitMB=128"]
+    environment:
+      S3_BUCKET: ${RECEIPT_IMAGE_BUCKET:-${DOCUMENT_BUCKET:-paymates-documents}}
+      AWS_ACCESS_KEY_ID: ${RECEIPT_IMAGE_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${RECEIPT_IMAGE_SECRET_ACCESS_KEY:-test}
+    ports:
+      - "127.0.0.1:${RECEIPT_IMAGE_LOCAL_PORT:-8333}:8333"
+    volumes:
+      - receipt-storage-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9333/cluster/status"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
   localstack:
-    image: localstack/localstack:latest
+    image: ${LOCALSTACK_IMAGE:-localstack/localstack:4.7.0}
     profiles: ["aws"]
     environment:
       SERVICES: s3,secretsmanager
@@ -93,4 +121,5 @@ services:
 
 volumes:
   paymates-postgres-data:
+  receipt-storage-data:
   localstack-data:

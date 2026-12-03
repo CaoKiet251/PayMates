@@ -15,8 +15,8 @@ interface AlertState {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess, onNotify }) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
-  const [loginEmail, setLoginEmail] = useState('minhtri.organizer@paymates.vn');
-  const [loginPassword, setLoginPassword] = useState('EmeraldPass2025!');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
 

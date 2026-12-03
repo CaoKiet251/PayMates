@@ -4,6 +4,7 @@ ARG TARGETARCH
 WORKDIR ${LAMBDA_TASK_ROOT}
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
+COPY packages/vietqr packages/vietqr
 RUN npm ci --workspace @paymates/api --include-workspace-root=false --ignore-scripts --no-audit --no-fund
 
 COPY apps/api/tsconfig*.json apps/api/prisma7.config.ts apps/api/

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@paymates/vietqr": "0.1.0",
     "next": "15.5.29",
     "qrcode-generator": "2.0.4",
     "react": "19.1.0",

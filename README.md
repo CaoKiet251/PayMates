@@ -1,112 +1,281 @@
 # PayMates
 
-Khung monorepo TypeScript cho PayMates gồm frontend Next.js, backend Hono và PostgreSQL/Prisma. Repository ban đầu chưa có mã nguồn; `document/openapi.yaml` và ERD được giữ nguyên làm nguồn tham chiếu cho hợp đồng nghiệp vụ.
+PayMates là ứng dụng quản lý chi phí chung cho các buổi đi ăn, chuyến đi và hoạt động nhóm. Người tổ chức ghi hóa đơn, chia tiền theo người hoặc theo món, chốt khoản phải thu và gửi lời nhắc qua Zalo. Trợ lý PayMates hỗ trợ những thao tác này bằng tiếng Việt qua giọng nói hoặc văn bản. Người dùng cũng có thể thao tác trực tiếp trên giao diện.
 
-## Stack
+- [Chạy local](#chay-local)
+- [Công nghệ và mã nguồn mở](#cong-nghe)
+- [Luồng nghiệp vụ và trợ lý AI](#luong-ung-dung)
+- [Kiến trúc và triển khai AWS](#trien-khai-aws)
+- [Tài sản và công cụ AI](#tai-san)
+- [Hợp đồng API và kiểm thử](#kiem-thu)
 
-- `apps/web`: Next.js 15, App Router, React 19, TypeScript, Tailwind CSS 4.
-- `apps/api`: Hono 4 trên Node.js 24, Zod OpenAPI, Prisma Client/Migrate 7.10.1.
-- PostgreSQL 17 local qua Docker Compose.
-- npm workspaces với một `package-lock.json` ở gốc.
-
-Prisma 7 được khóa ở `7.10.1`. Prisma 7 yêu cầu driver adapter PostgreSQL, vì vậy API dùng `@prisma/adapter-pg`; `prisma7.config.ts` giữ URL kết nối và đường dẫn migration tách khỏi `schema.prisma`.
+<a id="chay-local"></a>
 
 ## Chạy local
 
-Yêu cầu Node.js 24.11+ và Docker Desktop nếu muốn dùng PostgreSQL bằng Compose.
+### Chạy toàn bộ bằng Docker Compose
 
-```powershell
-Copy-Item .env.example .env
-npm install
-npm run prisma:generate
+Cần Docker Engine hoặc Docker Desktop kèm Compose v2. Chạy từ thư mục gốc của repo. Nếu đã có `.env`, giữ file đó và đối chiếu các biến còn thiếu với [`.env.example`](.env.example).
+
+```bash
+[ -f .env ] || cp .env.example .env
+docker compose up -d --build
 ```
 
-Khởi động riêng PostgreSQL rồi áp dụng migration phát triển:
+Trên PowerShell, dùng `Copy-Item .env.example .env` khi chưa có `.env`. Mở [PayMates](http://localhost:3000/app) và đăng ký tài khoản hoặc đăng nhập bằng [dữ liệu demo](#du-lieu-demo).
 
-```powershell
+```mermaid
+flowchart LR
+    DB[("PostgreSQL 17<br/>Volume lưu dữ liệu")] -->|Healthcheck đạt| M["migrate<br/>Prisma migrate deploy"]
+    M -->|Áp dụng schema thành công| API["Hono API<br/>Port 3001"]
+    API -->|Healthcheck đạt| WEB["Next.js<br/>Port 3000"]
+    USER["Trình duyệt"] --> WEB
+    WEB -->|Rewrite /api/v1| API
+    API -->|Prisma và pg| DB
+    STORE[("SeaweedFS<br/>Volume lưu ảnh")] -->|Kho ảnh sẵn sàng| API
+    API -->|S3 API| STORE
+```
+
+| Điểm truy cập | Dùng để |
+| --- | --- |
+| [localhost:3000/app](http://localhost:3000/app) | Giao diện PayMates |
+| [localhost:3001/api/v1/healthz](http://localhost:3001/api/v1/healthz) | Kiểm tra process API |
+| [localhost:3001/api/v1/readyz](http://localhost:3001/api/v1/readyz) | Kiểm tra API kết nối được PostgreSQL |
+| [localhost:3001/api/v1/openapi.json](http://localhost:3001/api/v1/openapi.json) | OpenAPI cho health và readiness |
+
+`docker compose logs -f web api` xem log ứng dụng. `docker compose down` dừng service và giữ volume PostgreSQL. Compose tự áp dụng migration đã có trước khi khởi động API. [compose.yaml](compose.yaml)
+
+### Chạy API và web ngoài Docker
+
+Cần Node.js **24.11+**, npm và PostgreSQL 17. Có thể dùng Compose riêng cho database để chạy API và web ở chế độ phát triển. Nếu dùng PostgreSQL có sẵn, đặt `DATABASE_URL` tương ứng trong `.env` và bỏ lệnh khởi động service `postgres`.
+
+```bash
+[ -f .env ] || cp .env.example .env
+npm ci
 docker compose up -d postgres
-npm run db:migrate:dev
+npm run db:migrate:deploy
+npm run prisma:generate
 npm run dev
 ```
 
-Mở `http://localhost:3000`. Trang frontend gọi `/api/v1/readyz` cùng origin; Next.js chuyển tiếp request server-side tới `http://localhost:3001` khi chạy local. API trực tiếp ở `http://localhost:3001`.
+Mặc định, trình duyệt gọi cùng origin trên cổng 3000 và Next.js chuyển tiếp request sang API trên cổng 3001. Khi sửa [schema Prisma](apps/api/prisma/schema.prisma), dùng `npm run db:migrate:dev` trên database phát triển để tạo migration. CI, Docker và AWS áp dụng migration bằng `prisma migrate deploy`.
 
-Các endpoint kiểm tra:
+### Bật tích hợp local
 
-```powershell
-Invoke-RestMethod http://localhost:3001/api/v1/healthz
-Invoke-RestMethod http://localhost:3001/api/v1/readyz
-Invoke-RestMethod http://localhost:3000/api/v1/readyz
+| Tính năng | Biến cần thiết |
+| --- | --- |
+| Trợ lý văn bản và OCR ảnh | `OPENAI_API_KEY` ở API. `OPENAI_LLM_MODEL` chọn model. Đặt `OPENAI_LLM_SERVICE_TIER=fast` để yêu cầu Fast mode trên Responses API theo mức giá Fast của OpenAI. |
+| Trợ lý thoại | `OPENAI_API_KEY`, `OPENAI_REALTIME_ENABLED=true`. Có thể đổi `OPENAI_REALTIME_MODEL`, `OPENAI_REALTIME_VOICE` và `OPENAI_REALTIME_SPEED` (mặc định `1.0`, từ `0.25` đến `1.5`). Mở app trên localhost hoặc HTTPS và cấp quyền mic. |
+| Zalo Bot | `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET` ở API. Đăng ký URL callback HTTPS cho bot khi thử từ bên ngoài. |
+| Lưu ảnh hóa đơn và VietQR trên máy local | Docker Compose tự khởi động kho S3 tương thích và tạo bucket. |
+
+Giữ khóa API và token trong môi trường server. [Mẫu biến môi trường](.env.example)
+
+### Kho ảnh hóa đơn
+
+**Docker local.** Service `receipt-storage` chạy SeaweedFS và tự tạo bucket `paymates-documents`. API ghi ảnh qua `http://receipt-storage:8333`. Trình duyệt mở URL đã ký qua `http://localhost:8333`. Ảnh nằm trong volume `receipt-storage-data` và được giữ khi chạy `docker compose down`. Có thể đổi cổng trên máy host bằng `RECEIPT_IMAGE_LOCAL_PORT`. [SeaweedFS Quick Start](https://github.com/seaweedfs/seaweedfs/blob/4.56/README.md#quick-start)
+
+Khi chạy API ngoài Docker, khởi động kho bằng `docker compose up -d receipt-storage`, rồi đặt cấu hình sau trong shell chạy `npm run dev`. Các giá trị xác thực này dành cho kho local mặc định.
+
+```bash
+export RECEIPT_IMAGE_BUCKET=paymates-documents
+export RECEIPT_IMAGE_ENDPOINT=http://localhost:8333
+export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
 ```
 
-`healthz` trả `200` khi process API đang chạy. `readyz` chạy `SELECT 1` qua Prisma; trả `200` khi PostgreSQL sẵn sàng và `503` khi database chưa kết nối được.
+**AWS.** CDK truyền `RECEIPT_IMAGE_BUCKET` cho API và worker, đồng thời cấp quyền qua IAM role. Để trống cả `RECEIPT_IMAGE_ENDPOINT` và `RECEIPT_IMAGE_BROWSER_ENDPOINT` trong môi trường AWS để SDK dùng endpoint S3 theo region. Bucket riêng tư, ảnh được đọc qua URL ký có thời hạn. [Stack CDK](infra/cdk/paymates.ts), [Amazon S3 presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
-## Chạy toàn bộ bằng Docker Compose
+Profile `aws` vẫn cung cấp LocalStack tại `http://localhost:4566` để thử tích hợp AWS. CI dùng LocalStack cho kiểm thử S3. [Cấu hình CI](.github/workflows/deploy-aws.yml)
 
-```powershell
-Copy-Item .env.example .env
-docker compose up --build
+<a id="du-lieu-demo"></a>
+
+### Dữ liệu demo
+
+Chạy một trong hai lệnh trên môi trường local đã áp dụng migration. Seed có thể chạy lại nhiều lần.
+
+```bash
+# API chạy ngoài Docker
+npm run db:seed
+
+# API chạy trong Docker Compose
+docker compose run --rm api node apps/api/dist/seed.js
 ```
 
-Các service chính:
+Đăng nhập bằng `minhtri.organizer@paymates.vn` và mật khẩu `EmeraldPass2025!`. [Seed script](apps/api/src/seed.ts)
 
-1. `postgres` chạy PostgreSQL 17 và volume `paymates-postgres-data`.
-2. `migrate` chờ healthcheck của PostgreSQL rồi chạy `prisma migrate deploy` một lần.
-3. `api` chỉ khởi động sau khi `migrate` kết thúc thành công.
-4. `web` chỉ khởi động sau khi API healthy. Trong container, Next.js dùng `http://api:3001`; trình duyệt chỉ thấy `http://localhost:3000`.
+<a id="cong-nghe"></a>
 
-URL nghiệm thu sau khi Compose sẵn sàng:
+## Công nghệ và mã nguồn mở
 
-- Frontend: `http://localhost:3000`
-- Backend: `http://localhost:3001`
-- Health: `http://localhost:3001/api/v1/healthz`
-- Readiness: `http://localhost:3001/api/v1/readyz`
-- Foundation OpenAPI: `http://localhost:3001/api/v1/openapi.json`
+| Thành phần | Công nghệ |
+| --- | --- |
+| Web | Next.js 15 App Router, React 19, TypeScript, Tailwind CSS 4 |
+| API | Hono 4 trên Node.js 24, Zod và Hono OpenAPI |
+| Dữ liệu | PostgreSQL 17, Prisma Client và Prisma Migrate 7.10.1, driver `pg` qua `@prisma/adapter-pg` |
+| VietQR | Workspace nội bộ `@paymates/vietqr` tạo payload dùng chung. Web render SVG, worker render PNG để gửi Zalo. |
+| Tích hợp | OpenAI Responses, Realtime qua WebRTC, Audio Transcriptions, Zalo Bot Platform |
+| Hạ tầng và CI/CD | Docker Compose, SeaweedFS, LocalStack, AWS CDK v2, CloudFormation, GitHub Actions và Amplify Hosting |
 
-Để dừng service nhưng giữ dữ liệu PostgreSQL:
+### Thư viện mã nguồn mở chính
 
-```powershell
-docker compose down
+| Thư viện | Mục đích | Giấy phép |
+| --- | --- | --- |
+| [Next.js](https://github.com/vercel/next.js), [React](https://github.com/facebook/react) | Routing, SSR và giao diện | MIT |
+| [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | Kiểu giao diện | MIT |
+| [Hono](https://github.com/honojs/hono), [Hono OpenAPI](https://github.com/honojs/middleware/tree/main/packages/zod-openapi), [Zod](https://github.com/colinhacks/zod) | HTTP, khai báo OpenAPI và kiểm tra dữ liệu | MIT |
+| [Prisma](https://github.com/prisma/prisma), [node-postgres](https://github.com/brianc/node-postgres) | Truy vấn, migration và kết nối database | Apache-2.0 (Prisma), MIT (node-postgres) |
+| [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), [pngjs](https://github.com/pngjs/pngjs) | Tạo QR và mã hóa ảnh PNG | MIT |
+| [AWS SDK for JavaScript v3](https://github.com/aws/aws-sdk-js-v3), [AWS CDK](https://github.com/aws/aws-cdk), [Constructs](https://github.com/aws/constructs) | Truy cập tài nguyên AWS và khai báo hạ tầng | Apache-2.0 |
+| [TypeScript](https://github.com/microsoft/TypeScript), [tsx](https://github.com/privatenumber/tsx), [dotenv](https://github.com/motdotla/dotenv) | Kiểm tra kiểu, chạy TypeScript và nạp cấu hình | Apache-2.0 (TypeScript), MIT (tsx), BSD-2-Clause (dotenv) |
+| [Mermaid](https://github.com/mermaid-js/mermaid) | Sơ đồ trong README | MIT |
+
+Xem phiên bản chính xác và cây phụ thuộc của các workspace trong [package-lock.json](package-lock.json). Module [`@paymates/vietqr`](packages/vietqr/) là mã nội bộ của dự án.
+
+<a id="luong-ung-dung"></a>
+
+## Luồng nghiệp vụ và trợ lý AI
+
+### Vòng đời hoạt động và quyết toán
+
+```mermaid
+flowchart TD
+    CREATE["Tạo hoạt động và thêm thành viên"] --> ACTIVE["Đang diễn ra<br/>Ghi hóa đơn thủ công hoặc đọc ảnh bằng OCR"]
+    ACTIVE --> SPLIT["Chọn người trả và chia tiền<br/>Theo tổng hóa đơn hoặc từng món"]
+    SPLIT --> FINISH["Người tổ chức kết thúc hoạt động<br/>Khóa thêm hóa đơn mới"]
+    FINISH --> READY{"Hóa đơn đã duyệt hết và số dư bằng 0?"}
+    READY -->|Có| DONE["Đã hoàn tất"]
+    READY -->|Chưa| SETTLE["Chờ quyết toán"]
+    SETTLE --> APPROVE["Duyệt các hóa đơn còn cần làm rõ"]
+    APPROVE --> DUE{"Còn khoản cần thu?"}
+    DUE -->|Không| DONE
+    DUE -->|Có| PAY["Xem khoản phải trả<br/>Hiện VietQR khi có thông tin nhận tiền hợp lệ"]
+    PAY --> REMIND["Tùy chọn gửi lời nhắc hoặc link qua Zalo"]
+    PAY --> RECORD["Ghi nhận khoản đã thanh toán"]
+    REMIND --> RECORD
+    RECORD --> PAID{"Tất cả khoản phải trả đã được ghi nhận?"}
+    PAID -->|Có| DONE
+    PAID -->|Còn khoản| PAY
 ```
 
-Muốn xóa cả volume dữ liệu local, dùng `docker compose down -v` khi thực sự cần reset database.
+Bảng quyết toán có thể chia sẻ tại `/p/<activityId>`. VietQR cung cấp thông tin chuyển khoản. Trạng thái hoàn tất dựa trên các khoản thanh toán đã được ghi nhận trong PayMates. [Luồng hoạt động](apps/api/src/routes/activities.ts), [quyết toán](apps/api/src/routes/settlements.ts)
 
-## Migration và Prisma
+### Luồng trợ lý tiếng Việt
 
-Schema Prisma nằm tại `apps/api/prisma/schema.prisma`. Migration đầu tiên dùng các entity nền tảng từ ERD: `person`, `saved_group`, `group_member`, `activity`, `activity_member`, `auth_session` và `terms_acceptance`.
+```mermaid
+sequenceDiagram
+    actor U as Người dùng
+    participant W as PayMates Web
+    participant A as Hono API
+    participant D as PostgreSQL
+    participant M as OpenAI Responses
+    participant R as OpenAI Realtime
 
-Trong phát triển, khi thay đổi schema:
-
-```powershell
-npm run db:migrate:dev
-npm run prisma:generate
+    U->>W: Mở trợ lý
+    opt Bật voice và cấp quyền mic
+        W->>A: Xin client secret ngắn hạn
+        A->>R: Tạo thông tin phiên Realtime
+        A-->>W: Client secret
+        W->>R: Kết nối WebRTC
+    end
+    W->>A: Gửi lượt greeting và ngữ cảnh đang xem
+    A->>D: Đọc ngữ cảnh trong phạm vi tài khoản
+    A->>M: Tạo lời chào
+    A-->>W: Lời chào theo ngữ cảnh
+    Note over W: Dùng lời chào dự phòng nếu API chậm hoặc lỗi
+    opt Voice sẵn sàng
+        W->>R: Yêu cầu đọc lời chào
+        R-->>W: Audio
+    end
+    alt Người dùng nói
+        U->>W: Nói yêu cầu
+        W->>R: Truyền âm thanh mic
+        R-->>W: Bản chép lời
+    else Người dùng nhập chữ
+        U->>W: Nhập yêu cầu
+    end
+    W->>A: Gửi lượt hội thoại, tham chiếu và bản nháp
+    A->>M: Gửi system prompt, ngữ cảnh và công cụ
+    opt Model gọi công cụ
+        M-->>A: Tên công cụ và tham số
+        A->>D: Kiểm tra quyền và tra cứu dữ liệu
+        A->>M: Trả kết quả nếu cần vòng xử lý tiếp
+    end
+    A-->>W: Trả lời, thẻ dữ liệu hoặc hành động đã chuẩn bị
+    alt Yêu cầu kết thúc hoạt động đã rõ
+        W->>A: Kết thúc hoạt động ngay
+    else Hành động cần duyệt
+        W-->>U: Hiện bản xem trước
+        U->>W: Xác nhận
+        W->>A: Gọi API nghiệp vụ để lưu hoặc gửi
+    end
+    W-->>U: Hiện kết quả và tiếp tục phiên
 ```
 
-Lệnh `migrate:dev` tạo migration mới và dùng database local từ `DATABASE_URL`. Khi triển khai CI/Compose, chỉ áp dụng migration đã commit:
+Browser gửi tối đa 12 tin nhắn gần nhất cùng màn hình hiện tại và bản nháp liên quan. Backend tra cứu theo quyền tài khoản, xác thực tham số tool bằng Zod và giới hạn tối đa 4 lượt gọi model mỗi turn. Khi ý định tạo hoạt động đã rõ và thành viên đã được xác định, web gọi API tạo trực tiếp. Với yêu cầu kết thúc rõ ràng, web gọi API kết thúc trực tiếp và giữ bản nháp hóa đơn chưa lưu trong phiên. Lưu hóa đơn, ghi nhận đã thu và gửi nhắc vẫn có bước xem trước. Ảnh hóa đơn đi qua route OCR riêng rồi cập nhật bản nháp trong phiên. [AssistantDock](apps/web/app/paymates-ui/agent/AssistantDock.tsx), [voice hook](apps/web/app/paymates-ui/agent/useAssistantVoice.ts), [orchestration](apps/api/src/ai/assistant.ts), [system prompt](apps/api/src/ai/assistantPrompt.ts)
 
-```powershell
-npm run db:migrate:deploy
+<a id="trien-khai-aws"></a>
+
+## Kiến trúc và triển khai AWS
+
+Stack [`PayMates`](infra/cdk/paymates.ts) chạy tại Singapore (`ap-southeast-1`). Amplify Hosting phục vụ Next.js SSR. Trình duyệt gọi API Gateway REST trực tiếp và dùng OpenAI Realtime qua WebRTC khi bật thoại. Backend và worker chạy trên Lambda Node.js 24 ARM64.
+
+```mermaid
+flowchart TB
+    USER["Trình duyệt PayMates"]
+    OPENAI["OpenAI<br/>Responses, Realtime, Transcriptions"]
+    ZALO["Zalo Bot Platform"]
+
+    subgraph AWS["AWS Singapore · ap-southeast-1"]
+        AMP["Amplify Hosting<br/>Next.js SSR"]
+        GW["API Gateway REST"]
+        S3[("S3 riêng tư<br/>Ảnh hóa đơn và VietQR")]
+        SM["Secrets Manager"]
+        SQS["SQS · Hàng đợi nhắc cá nhân"]
+        DLQ["SQS · Dead-letter queue"]
+        RULE["EventBridge · Bảo trì định kỳ"]
+        EGRESS["Lambda tích hợp<br/>Ngoài VPC"]
+
+        subgraph VPC["VPC cô lập · Hai Availability Zone"]
+            subgraph APP["Subnet ứng dụng"]
+                API["Lambda API · Hono"]
+                JOB["Lambda worker"]
+                MIG["Lambda migration"]
+                ENDPOINTS["VPC endpoints<br/>Lambda, Secrets Manager, SQS, S3"]
+            end
+            subgraph DATA["Subnet database"]
+                DB[("Aurora PostgreSQL 17<br/>Serverless v2")]
+            end
+        end
+
+        GW --> API
+        API -->|TLS| DB
+        JOB -->|TLS| DB
+        MIG -->|Áp dụng migration qua TLS| DB
+        API --> ENDPOINTS
+        JOB --> ENDPOINTS
+        MIG -->|Đọc secret database| ENDPOINTS
+        ENDPOINTS --> SM
+        ENDPOINTS -->|Gateway endpoint| S3
+        ENDPOINTS -->|Đưa lượt nhắc vào hàng đợi| SQS
+        ENDPOINTS -->|Gọi Lambda qua PrivateLink| EGRESS
+        SQS -->|Kích hoạt worker| JOB
+        SQS -->|Quá số lần nhận| DLQ
+        RULE -->|Mỗi 15 phút| JOB
+    end
+
+    USER -->|HTTPS| AMP
+    USER -->|HTTPS| GW
+    USER -.->|Xem ảnh qua URL ký| S3
+    USER <-->|WebRTC| OPENAI
+    EGRESS -->|HTTPS| OPENAI
+    EGRESS -->|HTTPS| ZALO
+    ZALO -->|Webhook| AMP
+    AMP -->|Chuyển tiếp webhook| GW
 ```
 
-Compose không chạy `migrate dev`; service `migrate` chạy `migrate deploy` sau healthcheck PostgreSQL. Vì vậy API không thể chạy trước khi schema đã được áp dụng.
+VPC có subnet cô lập trên hai Availability Zone, với 0 NAT Gateway và 0 Internet Gateway. Aurora có một writer, lưu backup 7 ngày, tự giảm về 0 ACU sau 10 phút không có kết nối và có thể tăng đến 2 ACU. Secrets Manager lưu cấu hình server. Lambda tích hợp gọi các endpoint OpenAI và Zalo đã được khai báo trong code. [AWS Lambda PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html)
 
-## LocalStack tùy chọn
-
-Luồng web → API → PostgreSQL không phụ thuộc LocalStack. Khi cần mô phỏng S3 và Secrets Manager:
-
-```powershell
-docker compose --profile aws up --build
-```
-
-LocalStack lắng nghe tại `http://localhost:4566`, tạo bucket private `paymates-documents` và secret mẫu `paymates/local` bằng `infra/localstack/init-aws.sh`.
-
-## Triển khai AWS
-
-Stack CDK v2 ở `infra/cdk/paymates.ts` mô tả PayMates tại Singapore (`ap-southeast-1`). Amplify Hosting build Next.js SSR từ GitHub. Trình duyệt gọi API Gateway REST trực tiếp, và Gateway chuyển request cho Hono trên Lambda Node.js 24 ARM64. Aurora PostgreSQL 17 Serverless v2 có một writer, backup 7 ngày và tự giảm về 0 ACU sau 10 phút không có kết nối. Khi hoạt động, Aurora có thể tăng đến 2 ACU.
-
-VPC chỉ có subnet cô lập trải trên hai Availability Zone. Lambda API và Lambda migration kết nối Aurora qua TLS và đọc Secrets Manager qua PrivateLink. Lambda migration chạy `prisma migrate deploy` trước khi CloudFormation cập nhật API. API gọi Lambda tích hợp qua PrivateLink để gửi request OpenAI hoặc Zalo. Lambda tích hợp chạy ngoài VPC, chỉ nhận invocation có quyền IAM và chỉ chuyển tiếp tới các endpoint đã định sẵn. VPC có 0 NAT Gateway và 0 Internet Gateway. [Lambda PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html)
-
-Trang preview hỗ trợ đăng ký và đăng nhập từ mọi mạng qua IPv4 hoặc IPv6. API kiểm tra phiên đăng nhập và quyền đối với dữ liệu workspace. Liên kết quyết toán vẫn xem được qua URL chia sẻ. Dùng dữ liệu thử nghiệm trong môi trường preview. Luồng Next.js rewrite cùng origin vẫn dùng khi chạy local và Docker Compose.
+Tài nguyên vận hành gồm ECR cho image Lambda, CloudWatch Logs cho log, IAM cho quyền truy cập, SSM Parameter Store cho dải IP liên kết Zalo thủ công và CloudFormation cho triển khai stack. Trang preview hỗ trợ đăng ký và đăng nhập qua IPv4 hoặc IPv6. Các thao tác workspace áp dụng kiểm tra quyền của API.
 
 ### In cấu hình để duyệt
 
@@ -160,15 +329,31 @@ curl -fsS "${API_URL%/}/api/v1/readyz"
 
 ### CI/CD cho nhánh `aws`
 
-Mỗi lần push vào `aws`, GitHub Actions kiểm tra TypeScript và Prisma, triển khai stack `PayMates`, rồi phát hành frontend trên Amplify và chờ kết quả. CloudFormation áp dụng migration trước khi cập nhật API, theo thứ tự của stack CDK.
+Mỗi lần push vào `aws`, GitHub Actions kiểm tra TypeScript, chạy migration, test API với PostgreSQL tạm và S3 giả lập qua LocalStack, rồi build Next.js với cấu hình Amplify. Sau khi CloudFormation áp dụng migration và cập nhật API, workflow chờ `/api/v1/readyz` thành công trước khi phát hành frontend trên Amplify.
+
+```mermaid
+flowchart TD
+    PUSH["Push lên nhánh aws"] --> CHECK["GitHub Actions<br/>Typecheck, Prisma và unit test"]
+    CHECK --> TEST["Migration và test API<br/>PostgreSQL tạm, S3 LocalStack"]
+    TEST --> WEB["Kiểm tra build Next.js"]
+    WEB --> LOGIN["Dùng GitHub OIDC lấy quyền AWS"]
+    LOGIN --> CDK["CDK build image ARM64<br/>Đưa image lên ECR"]
+    CDK --> CF["CloudFormation<br/>Chạy migration rồi cập nhật API"]
+    CF --> READY["API và database trả readyz thành công"]
+    READY --> HEAD{"Commit còn là HEAD của aws?"}
+    HEAD -->|Có| RELEASE["Phát hành frontend trên Amplify"]
+    HEAD -->|Có commit mới| NEXT["Để lượt deploy mới phát hành frontend"]
+    RELEASE -->|Thành công, còn là HEAD| ZALO["Đăng ký và xác minh webhook nếu đã cấu hình Zalo"]
+```
 
 Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provider của tài khoản AWS đã bootstrap. Stack lưu dải IPv4 dùng cho cấu hình Zalo trong SSM và cấp quyền deploy cho nhánh `aws` của repo này. Khi tạo lại `PayMatesCI`, truyền `PreviewCidr` và `AmplifyAppId` của môi trường đích.
 
 ### Secrets, upload và chi phí
 
-- Để bật tích hợp, cập nhật secret trong output `IntegrationsSecretArn` với JSON chứa các khóa cần dùng như `OPENAI_API_KEY`, `OPENAI_LLM_MODEL`, `OPENAI_TRANSCRIBE_MODEL`, `ZALO_BOT_TOKEN` và `ZALO_WEBHOOK_SECRET`. Lambda API đọc giá trị mới ở lần cold start tiếp theo.
-- API nhận ảnh OCR và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Output `DocumentsBucketName` là bucket S3 riêng tư có versioning. Luồng upload chứng từ lên S3 chưa có trong ứng dụng. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
-- Hai interface endpoint trên hai Availability Zone tính phí theo giờ và theo dữ liệu. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
+- Để bật tích hợp, cập nhật secret JSON từ output `IntegrationsSecretArn`. Trợ lý thoại cần `"OPENAI_REALTIME_ENABLED": "true"` và `OPENAI_API_KEY`. Có thể cấu hình thêm `OPENAI_REALTIME_MODEL`, `OPENAI_REALTIME_VOICE`, `OPENAI_REALTIME_SPEED`, `OPENAI_LLM_MODEL` và `OPENAI_TRANSCRIBE_MODEL`. Lambda đọc lại secret ở lần cold start tiếp theo.
+- API nhận ảnh OCR, ảnh hóa đơn và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Bucket riêng tư `DocumentsBucketName` lưu ảnh hóa đơn và ảnh VietQR. Ứng dụng cấp URL ký có thời hạn để xem ảnh. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- Lambda xử lý nhắc thanh toán cá nhân qua SQS. EventBridge chạy mỗi 15 phút để dọn ảnh hóa đơn chưa gắn và đưa lại các lượt nhắc đang chờ vào hàng đợi.
+- Ba interface endpoint cho Secrets Manager, Lambda và SQS trên hai Availability Zone tính phí theo giờ và theo dữ liệu. S3 dùng gateway endpoint. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
 
 ### Nhắc thanh toán qua Zalo Bot
 
@@ -178,67 +363,55 @@ Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provide
 
 Mỗi hoạt động có một nhóm liên kết. Tin nhóm dẫn tới bảng quyết toán chung `/p/<activityId>` trên `API_WEB_ORIGIN` (mặc định `http://localhost:3000` khi phát triển local). Đặt biến này thành URL HTTPS của web thử nếu người nhận mở từ thiết bị khác. CDK đặt `NEXT_PUBLIC_WEB_BASE_URL` theo tên miền Amplify để giao diện dùng cùng tên miền khi sao chép link.
 
-## Hợp đồng API
+<a id="tai-san"></a>
 
-`document/openapi.yaml` mô tả hợp đồng PayMates. Các route vận hành `healthz` và `readyz` có OpenAPI 3.1 tại `/api/v1/openapi.json`.
+## Tài sản và nguồn sử dụng
 
-## Kiểm tra
+| Tài sản | Vị trí hoặc nguồn | Vai trò |
+| --- | --- | --- |
+| Logo và avatar trợ lý | [Ảnh chạy trên web](apps/web/public/assets/agent/) và [bản lưu icon](icon/) | Nhận diện PayMates, favicon, nút nổi và trạng thái trợ lý |
+| Ảnh nền và ảnh hóa đơn mẫu | [Ảnh trong repo](apps/web/app/paymates-ui/assets/images/) | Nền đăng nhập và dữ liệu minh họa hóa đơn |
+| Plus Jakarta Sans, Space Grotesk, JetBrains Mono | [Plus Jakarta Sans OFL](https://github.com/google/fonts/blob/main/ofl/plusjakartasans/OFL.txt), [Space Grotesk OFL](https://github.com/google/fonts/blob/main/ofl/spacegrotesk/OFL.txt), [JetBrains Mono OFL](https://github.com/google/fonts/blob/main/ofl/jetbrainsmono/OFL.txt) | Font giao diện tải từ Google Fonts, SIL Open Font License 1.1 |
+| Material Symbols Outlined | [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) | Biểu tượng giao diện tải từ Google Fonts, Apache-2.0 |
+| Tài liệu và mẫu giao diện | [ERD](document/PayMates-ERD.drawio), [từ điển dữ liệu](document/PayMates-Tu-dien-du-lieu.docx), [OpenAPI](document/openapi.yaml), [UI preview](document/agent-ui-preview.html) | Sơ đồ dữ liệu, hợp đồng API và mẫu tương tác |
+| Dữ liệu demo | [Seed backend](apps/api/src/seed.ts), [dữ liệu mẫu UI](apps/web/app/paymates-ui/data/seedData.ts) | Tài khoản, hoạt động và hóa đơn để chạy thử local |
 
-```powershell
-npm run typecheck
-npm run build
-npm run db:validate
-```
+Repo lưu các tệp ảnh thương hiệu và ảnh mẫu. Nguồn tạo và giấy phép của từng ảnh chưa được ghi trong repo.
 
-Nếu Docker Desktop đang chạy, kiểm tra thêm:
+### Công cụ AI đã dùng
 
-```powershell
-docker compose up --build
-Invoke-RestMethod http://localhost:3001/api/v1/healthz
-Invoke-RestMethod http://localhost:3001/api/v1/readyz
-```
+| Công cụ | Dùng ở đâu | Công việc |
+| --- | --- | --- |
+| OpenAI Responses API | Runtime | Xử lý lời chào theo ngữ cảnh, điều phối tool, trích xuất dữ liệu hóa đơn từ ảnh và xử lý văn bản theo schema |
+| OpenAI Realtime API | Runtime | Bản chép lời tiếng Việt qua WebRTC và phát audio phản hồi. Model và giọng được chọn bằng cấu hình server. |
+| OpenAI Audio Transcriptions API | Runtime | Nhận dạng tiếng nói từ tệp âm thanh ở các luồng upload |
+| OpenAI Codex | Phát triển | Khảo sát repo, hỗ trợ chỉnh sửa code, kiểm tra build, Docker, IaC và tài liệu |
 
-## API nghiệp vụ phục vụ UI
+Các tích hợp runtime nằm trong [OpenAI provider](apps/api/src/ai/openai.ts) và [Realtime voice hook](apps/web/app/paymates-ui/agent/useAssistantVoice.ts).
 
-Các route MVP được triển khai tại `apps/api/src/routes/ui-domain.ts` và dùng prefix `/api/v1`:
+<a id="kiem-thu"></a>
 
-| Nhóm | Endpoint chính |
+## Hợp đồng API và kiểm thử
+
+[OpenAPI nghiệp vụ](document/openapi.yaml) mô tả các endpoint PayMates. [`/api/v1/openapi.json`](http://localhost:3001/api/v1/openapi.json) mô tả health và readiness. API nghiệp vụ yêu cầu `Authorization: Bearer <accessToken>` cho các thao tác cần đăng nhập. Các điểm đọc công khai phục vụ trang quyết toán được kiểm soát riêng.
+
+| Nhóm | Endpoint chính sau prefix `/api/v1` |
 | --- | --- |
-| Tài khoản | `GET /auth/terms/current`, `POST /auth/register`, `POST /auth/login`, `GET /me` |
-| Danh tính | `GET /people`, `POST /people` |
-| Nhóm lưu | `GET /groups`, `POST /groups` |
-| Hoạt động | `GET /activities`, `POST /activities`, `GET /activities/:activityId` |
-| Thành viên | `POST /activities/:activityId/members` |
-| Hóa đơn | `GET/POST /activities/:activityId/receipts`, `PATCH /receipts/:receiptId` |
-| Quyết toán | `GET /activities/:activityId/summary`, `POST /activities/:activityId/settlements/send`, `POST /settlements/:settlementId/repayments` |
+| Tài khoản và danh bạ | `POST /auth/register`, `POST /auth/login`, `GET /me`, `GET /people` |
+| Hoạt động | `GET /activities`, `POST /activities`, `GET /activities/:activityId`, `POST /activities/:activityId/finish` |
+| Hóa đơn | `GET/POST /activities/:activityId/receipts`, `PATCH /receipts/:receiptId`, `POST /activities/:activityId/receipt-images` |
+| Quyết toán | `GET /activities/:activityId/summary`, `POST /activities/:activityId/settlements/mark-paid` |
+| Trợ lý AI | `POST /ai/assistant/turn`, `POST /ai/realtime/client-secret`, `POST /ai/ocr-receipt`, `POST /ai/transcribe` |
+| Zalo | `POST /zalo/webhook`, `POST /zalo/activities/:activityId/personal-reminders/preview` |
 
-Response được định hình theo UI: `members`, `invoices`, `participantIds`, số tiền VND nguyên, trạng thái hoạt động và số dư quyết toán. Request có thể gửi `Authorization: Bearer <accessToken>` hoặc `x-person-id` trong local.
-
-Migration `20261201010000_ui_domain` bổ sung các bảng hóa đơn, dòng món, người tham gia, quyết toán, phương thức thanh toán và activity event. OCR/AI hiện dùng cùng contract hóa đơn/hoạt động; provider AI thật có thể cắm thêm mà không đổi UI response.
-
-## Seed dữ liệu demo
-
-Seed tạo dữ liệu mẫu idempotent cho người dùng, nhóm, hoạt động, thành viên, phương thức thanh toán, hóa đơn, món hàng, quyết toán và activity event.
-
-Nếu chạy local với PostgreSQL đã có sẵn:
-
-```powershell
-npm run db:migrate:deploy
-npm run db:seed
+```bash
+npm run typecheck
+npm run db:validate
+npm run build
+node --import tsx --test apps/api/test/openai.test.ts apps/web/test/*.test.ts
+node --test scripts/register-zalo-webhook.test.mjs
 ```
 
-Nếu dùng Docker Compose:
+Các test tích hợp API cần `PAYMATES_TEST_DATABASE_URL` trỏ đến database tạm đã áp dụng migration. Test ảnh hóa đơn và VietQR cần thêm bucket S3 giả lập. [Cấu hình CI](.github/workflows/deploy-aws.yml)
 
-```powershell
-docker compose up -d --build
-docker compose run --rm api node apps/api/dist/seed.js
-```
-
-Tài khoản demo:
-
-```text
-Email: minhtri.organizer@paymates.vn
-Password: EmeraldPass2025!
-```
-
-Seed có thể chạy lại nhiều lần mà không tạo bản ghi trùng. Sau khi seed, có thể gửi `x-person-id: 00000000-0000-4000-8000-000000000001` khi test local API, hoặc đăng nhập để lấy access token.
+GitHub hiển thị các sơ đồ ngay trong README khi xem bản Markdown đã render. [GitHub Docs về Mermaid](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)

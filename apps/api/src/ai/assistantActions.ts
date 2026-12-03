@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
-import { activityAccess } from "../routes/shared.js";
+import { activityAccess, isActivityClosed } from "../routes/shared.js";
+import { activitySummary } from "../routes/settlements.js";
 
 const name = z.string().trim().min(1).max(160);
 const participants = { allParticipants: z.boolean(), participantNames: z.array(name).max(40) };
@@ -15,7 +16,7 @@ export const actionTools = {
     schema: z.object({ activityId: z.uuid(), receiptId: z.uuid(), ...participants }),
   },
   prepare_reminder: {
-    description: "Soạn bản duyệt nhắc một thành viên qua Zalo. Chỉ dùng khi người dùng nhờ nhắc. Đặt text null nếu họ không chỉ định nội dung.",
+    description: "Chuẩn bị lời nhắc thanh toán qua Zalo cho một thành viên khi người dùng yêu cầu. Dùng text null cho lời nhắc mặc định. Khi được nhờ soạn nội dung riêng, viết ngắn gọn, thân thiện và tránh gây áp lực. Giữ nguyên lời nhắn nếu người dùng muốn gửi nguyên văn.",
     schema: z.object({ activityId: z.uuid(), memberName: name, text: z.string().trim().min(1).max(500).nullable() }),
   },
 } as const;
@@ -43,11 +44,15 @@ export async function prepareAssistantAction(tool: string, raw: unknown, actorId
   const activity = await prisma.activity.findFirst({
     where: { id: activityId, ...activityAccess(actorId) },
     select: {
-      title: true, organizerPersonId: true,
+      title: true, status: true, organizerPersonId: true,
       members: { where: { status: "ACTIVE", removedAt: null }, select: { person: { select: { id: true, displayName: true, zaloChatId: true } } } },
     },
   });
   if (!activity) return { reply: "Mình chưa tìm được hoạt động đó." };
+  if (receipt && isActivityClosed(activity.status)) return { reply: "Hoạt động đã kết thúc và không nhận thêm hóa đơn." };
+  if (split && isActivityClosed(activity.status) && !(await activitySummary(activityId, actorId))?.canEditReceipts) {
+    return { reply: "Hóa đơn đã chốt để quyết toán." };
+  }
 
   const members = activity.members.map(({ person }) => person);
   function findMember(mention: string) {
@@ -61,11 +66,14 @@ export async function prepareAssistantAction(tool: string, raw: unknown, actorId
 
   const common = { activityId, requestId };
   if (reminder) {
+    if (!(await activitySummary(activityId, actorId))?.paymentReady) {
+      return { reply: "Cần kết thúc hoạt động và chốt hóa đơn trước khi nhắc thanh toán." };
+    }
     const member = findMember(reminder.memberName);
     if (activity.organizerPersonId !== actorId) return { reply: "Chỉ người tổ chức có thể nhắc qua Zalo." };
     if (!member) return { reply: `Bạn muốn nhắc thành viên nào tên “${reminder.memberName}”?` };
     if (!member.zaloChatId) return { reply: `${member.displayName} chưa liên kết Zalo.` };
-    const text = reminder.text ?? `Bạn kiểm tra và hoàn tất phần thanh toán cho “${activity.title}” trên PayMates nhé.`;
+    const text = reminder.text ?? `Chào bạn! Khi tiện, bạn xem và thanh toán phần chi phí của mình cho “${activity.title}” trên PayMates nhé. Cảm ơn bạn!`;
     return { reply: "Bạn xem người nhận và nội dung trước khi gửi nhé.",
       action: { ...common, kind: "reminder", label: `Nhắc ${member.displayName} qua Zalo`, detail: text, text, memberId: member.id } };
   }

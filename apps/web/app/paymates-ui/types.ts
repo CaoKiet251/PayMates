@@ -19,10 +19,13 @@ export interface MemberSettlement {
   shouldPay: number;
   netBalance: number; // positive = receives money, negative = owes money
   amountDue?: number;
+  amountPaid?: number;
   paidStatus: 'organizer' | 'paid' | 'unpaid' | 'settled';
   paidDate?: string;
   note?: string;
 }
+
+export type ReceiptShare = { personId: string; amount: number };
 
 export interface InvoiceItem {
   id: string;
@@ -31,6 +34,7 @@ export interface InvoiceItem {
   amount: number;
   hasAlcohol?: boolean;
   participantIds: string[];
+  shares?: ReceiptShare[];
   icon?: string;
 }
 
@@ -43,9 +47,11 @@ export interface Invoice {
   timestamp?: string;
   amount: number;
   imageUrl?: string;
+  hasImage?: boolean;
   payerId: string;
   payerName: string;
   participantIds: string[];
+  shares?: ReceiptShare[];
   perPersonNote?: string;
   status: 'approved' | 'clarification';
   icon: string;
@@ -77,6 +83,7 @@ export interface Activity {
   canSendZaloReminders?: boolean;
   canManagePaymentAccount?: boolean;
   paymentReady?: boolean;
+  canEditReceipts?: boolean;
   members: MemberSettlement[];
   invoices: Invoice[];
 }

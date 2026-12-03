@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { readFixedShares } from "../lib/receipt-shares.js";
 import type { Prisma } from "../generated/client.js";
 import { prisma as prismaClient } from "../lib/prisma.js";
 
@@ -52,8 +53,21 @@ export function memberView(member: any) {
   return { id: person.id, personId: person.id, name: person.displayName, initials: person.displayName.split(/\s+/).map((part: string) => part[0]).join("").slice(-2).toUpperCase(), phone: person.phone, role: member.role.toLowerCase(), status: member.status.toLowerCase() };
 }
 
-export function receiptView(receipt: any) {
-  return { id: receipt.id, code: receipt.code, title: receipt.title, merchantName: receipt.merchantName, amount: receipt.amount, status: receipt.status.toLowerCase(), imageUrl: receipt.imageUrl, note: receipt.note, payerId: receipt.payerId, payerName: receipt.payer.displayName, participantIds: receipt.participants.map((item: any) => item.personId), items: receipt.items.map((item: any) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participants.map((participant: any) => participant.personId) })) };
+export function receiptView(receipt: any, canReadPrivate = true) {
+  return {
+    id: receipt.id, code: receipt.code, title: receipt.title, merchantName: receipt.merchantName, amount: receipt.amount,
+    status: receipt.status.toLowerCase(), imageUrl: receipt.imageUrl,
+    hasImage: Boolean(receipt.evidence && (canReadPrivate || receipt.evidence.shared)),
+    purchasedAt: receipt.purchasedAt?.toISOString(), updatedAt: receipt.updatedAt?.toISOString(), note: receipt.note,
+    payerId: receipt.payerId, payerName: receipt.payer.displayName,
+    participantIds: receipt.participants.map(({ personId }: { personId: string }) => personId),
+    shares: readFixedShares(receipt.participants),
+    items: receipt.items.map((item: any) => ({
+      id: item.id, name: item.name, amount: item.amount,
+      participantIds: item.participants.map(({ personId }: { personId: string }) => personId),
+      shares: readFixedShares(item.participants),
+    })),
+  };
 }
 
 export async function getActor(request: Request) {
@@ -83,6 +97,17 @@ export async function createSession(personId: string, rememberMe = false, db: Pr
 
 export function activityAccess(personId: string): Prisma.ActivityWhereInput {
   return { OR: [{ organizerPersonId: personId }, { members: { some: { personId, status: "ACTIVE", removedAt: null } } }] };
+}
+
+export function isActivityClosed(status: string) {
+  return status === "SETTLEMENT" || status === "COMPLETED";
+}
+
+export async function lockActivity(db: Prisma.TransactionClient, id: string) {
+  const [activity] = await db.$queryRaw<Array<{ status: string; organizerPersonId: string }>>`
+    SELECT status, organizer_person_id AS "organizerPersonId" FROM activity WHERE id = ${id}::uuid FOR NO KEY UPDATE
+  `;
+  return activity;
 }
 
 export function workspacePeople(personId: string): Prisma.PersonWhereInput {

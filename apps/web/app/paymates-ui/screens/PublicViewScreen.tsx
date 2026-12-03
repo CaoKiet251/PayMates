@@ -1,52 +1,54 @@
-import React, { useState } from 'react';
-import { invoiceAllocationLines, memberShare } from '../invoice-allocation';
-import { Activity, ScreenId } from '../types';
-import { ASSET_IMAGES, formatNumberVnd, formatVnd } from '../data/seedData';
-import { vietQrAccountNumber, vietQrImage, vietQrPayload } from '../vietqr';
+import React, { useEffect, useState } from 'react';
+import { paymatesApi, type ApiSummary, type BalanceLine } from '../api';
+import { Activity } from '../types';
+import { formatNumberVnd, formatVnd } from '../data/seedData';
+import { vietQrAccountNumber, vietQrImage, vietQrMemo, vietQrPayload } from '../vietqr';
 
 interface PublicViewScreenProps {
   activity: Activity;
-  onNavigate: (screen: ScreenId) => void;
+  hasWorkspaceSession: boolean;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
-const EVIDENCE_PHOTOS = [
-  {
-    src: ASSET_IMAGES.receiptLauTaoNgo,
-    label: 'HĐ #01: Lẩu Tao Ngộ',
-    alt: 'Ảnh hóa đơn giấy nhà hàng Lẩu Gà Lá É Tao Ngộ tại Đà Lạt',
-  },
-  {
-    src: ASSET_IMAGES.receiptHomestay,
-    label: 'HĐ #02: Homestay Đà Lạt',
-    alt: 'Phiếu xác nhận đặt phòng Pine Hill Villa Homestay tại Đà Lạt',
-  },
-  {
-    src: ASSET_IMAGES.receiptCafeLululola,
-    label: 'HĐ #04: Cafe Lululola',
-    alt: 'Hóa đơn cà phê ngắm hoàng hôn Lululola Sunset Coffee tại Đà Lạt',
-  },
-];
-
 export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
   activity,
-  onNavigate,
+  hasWorkspaceSession,
   onNotify,
 }) => {
   const payer = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('payer') : null;
-  const defaultMember =
-    activity.members.find((m) => m.id === payer) ||
-    activity.members.find((m) => m.initials.toUpperCase() === payer?.toUpperCase()) ||
-    activity.members.find((m) => m.paidStatus === 'unpaid') ||
-    activity.members[1] ||
-    activity.members[0];
-
-  const [selectedMemberId, setSelectedMemberId] = useState<string>(defaultMember?.id || '');
+  const returnHref = hasWorkspaceSession ? `/app/activities/${encodeURIComponent(activity.id)}` : '/app';
+  const returnLabel = hasWorkspaceSession ? 'Quay lại hoạt động' : 'Đăng nhập';
+  const eligibleMembers = activity.members.filter(({ active }) => active !== false);
+  const defaultMember = eligibleMembers.find(({ id }) => id === payer);
+  const [selectedMemberId, setSelectedMemberId] = useState(defaultMember?.id ?? '');
   const [zoomPhoto, setZoomPhoto] = useState<{ src: string; label: string; alt: string } | null>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const [explanation, setExplanation] = useState<{
+    memberId: string; lines?: BalanceLine[]; error?: string; paymentReady?: boolean;
+    member?: ApiSummary['members'][number];
+  }>();
+  const selectedMember = eligibleMembers.find(({ id }) => id === selectedMemberId);
 
-  const selectedMember =
-    activity.members.find((m) => m.id === selectedMemberId) || activity.members[0];
+  useEffect(() => {
+    if (!selectedMemberId) return;
+    const request = new AbortController();
+    void paymatesApi.summary(activity.id, selectedMemberId, request.signal, 'public').then((result) => {
+      if (!request.signal.aborted) setExplanation({ memberId: selectedMemberId, lines: result.breakdown ?? [], paymentReady: result.paymentReady,
+        member: result.members.find(({ id }) => id === selectedMemberId) });
+    }).catch((cause) => {
+      if (!request.signal.aborted) setExplanation({ memberId: selectedMemberId, error: cause instanceof Error ? cause.message : 'Chưa tải được phần chia.' });
+    });
+    return () => request.abort();
+  }, [activity.id, selectedMemberId]);
+
+  async function openEvidence(invoice: Activity['invoices'][number]) {
+    try {
+      const { url } = await paymatesApi.receiptImage(activity.id, invoice.id);
+      setZoomPhoto({ src: url, label: invoice.code || invoice.title, alt: invoice.title });
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : 'Chưa mở được ảnh hóa đơn.', 'error', 'error');
+    }
+  }
 
   const evidencePhotos = activity.invoices
     .filter((invoice) => Boolean(invoice.imageUrl))
@@ -55,8 +57,21 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
       label: invoice.code || invoice.title,
       alt: invoice.title,
     }));
-  // Keep the legacy template reference data-driven; never render bundled sample photos.
-  const EVIDENCE_PHOTOS = evidencePhotos;
+  const savedImages = activity.invoices.filter(({ hasImage }) => hasImage);
+
+  if (!selectedMember && eligibleMembers.length) {
+    return <main className="min-h-screen bg-[#f8f9ff] px-4 py-10 text-[#0b1c30]">
+      <section className="mx-auto max-w-xl space-y-4 rounded-2xl bg-white p-5 shadow-sm">
+        <a href={returnHref} className="text-sm font-semibold text-[#00463b] underline">{returnLabel}</a>
+        <h1 className="text-2xl font-bold">{activity.title}</h1>
+        <h2 className="text-lg font-semibold">Bạn là ai trong nhóm?</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {eligibleMembers.map(({ id, name }) => <button key={id} type="button" className="min-h-11 rounded-xl border border-[#c8dfd8] px-3 text-[#00463b]"
+            onClick={() => setSelectedMemberId(id)}>{name}</button>)}
+        </div>
+      </section>
+    </main>;
+  }
 
   if (!selectedMember) {
     return (
@@ -65,35 +80,26 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
           <span className="material-symbols-outlined text-4xl text-slate-400">group_off</span>
           <h2 className="mt-3 text-lg font-semibold text-slate-900">Chưa có thành viên</h2>
           <p className="mt-2 text-sm text-slate-500">Activity này chưa có dữ liệu thành viên để đối soát.</p>
-          <button type="button" onClick={() => onNavigate('activity-detail')} className="mt-5 rounded-xl bg-[#00463b] px-5 py-2.5 text-sm font-semibold text-white">
-            Quay lại hoạt động
-          </button>
+          <a href={returnHref} className="mt-5 inline-flex rounded-xl bg-[#00463b] px-5 py-2.5 text-sm font-semibold text-white">
+            {returnLabel}
+          </a>
         </div>
       </div>
     );
   }
 
-  const memberBreakdownItems = activity.invoices.flatMap((inv) =>
-    invoiceAllocationLines(inv).flatMap((it) => {
-      const share = memberShare(it, selectedMember.id);
-      if (share === undefined) return [];
-      return {
-        id: `${inv.id}-${it.id}`,
-        invoiceCode: inv.code,
-        name: it.name,
-        totalAmount: it.amount,
-        participantCount: it.participantIds.length,
-        share,
-        hasAlcohol: it.hasAlcohol,
-        icon: it.icon || inv.icon || 'receipt',
-      };
-    })
-  );
+  const currentExplanation = explanation?.memberId === selectedMember.id ? explanation : undefined;
+  const memberBreakdownItems = (currentExplanation?.lines ?? []).map((line) => ({
+    ...line, id: line.receiptId + '-' + line.itemId, hasAlcohol: false,
+    icon: 'receipt_long',
+  }));
 
-  const rawOweAmount = selectedMember.amountDue ?? 0;
-  const transferNote = `PM ${activity.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)} ${selectedMember.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`.toUpperCase();
+  const balance = currentExplanation?.member ?? selectedMember;
+  const rawOweAmount = balance.amountDue ?? 0;
+  const transferNote = vietQrMemo(activity.id, selectedMember.id);
   const accountNumber = vietQrAccountNumber(activity.bankAccount);
-  const payload = activity.paymentReady && accountNumber && activity.bankHolder.trim() ? vietQrPayload({
+  const isClosed = activity.status === 'settlement' || activity.status === 'completed';
+  const payload = currentExplanation?.paymentReady && accountNumber && activity.bankHolder.trim() ? vietQrPayload({
     bankName: activity.bankName, bankAccount: accountNumber, amount: rawOweAmount, memo: transferNote,
   }) : null;
 
@@ -130,19 +136,12 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-           
             <a
-              data-path="app-download"
-              href="#auth"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('auth');
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 md:px-3.5 md:py-2 rounded-lg bg-[#0d5f52] text-white font-semibold text-xs md:text-[13px] hover:bg-[#00463b] transition-all shadow-sm cursor-pointer"
+              href={returnHref}
+              className="inline-flex min-h-11 items-center gap-1.5 px-3 md:px-3.5 rounded-lg bg-[#0d5f52] text-white font-semibold text-xs md:text-[13px] hover:bg-[#00463b] transition-all shadow-sm"
             >
-              <span className="material-symbols-outlined text-[16px]">login</span>
-              <span className="inline sm:hidden">Đăng nhập</span>
-              <span className="hidden sm:inline">Đăng nhập/Đăng ký</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[16px]">{hasWorkspaceSession ? 'arrow_back' : 'login'}</span>
+              <span>{returnLabel}</span>
             </a>
           </div>
         </div>
@@ -212,15 +211,16 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[#00463b] text-[20px]">group</span>
                 <h2 className="font-headline text-base md:text-[20px] text-[#0b1c30] font-semibold">
-                  Chọn để thanh toán đúng phần của mình
+                  Đang xem phần của {selectedMember.name}
                 </h2>
+                <button type="button" onClick={() => setSelectedMemberId('')} className="ml-auto text-sm text-[#00463b] underline">Đổi người</button>
               </div>
 
               <div
                 id="member-selector-grid"
                 className="overflow-x-auto flex gap-2.5 pt-2 pb-1 md:grid md:grid-cols-6"
               >
-                {activity.members.map((m) => {
+                {eligibleMembers.map((m) => {
                   const isActive = m.id === selectedMember.id;
                   const oweVal = -(m.amountDue ?? 0);
                   return (
@@ -299,7 +299,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                 <div className="bg-white rounded-xl shadow-lg p-4 md:p-6 flex flex-col gap-4 border border-[#E2E8F0]/60">
                   <div className="bg-[#F0FDF9] rounded-xl p-4 flex flex-col items-center justify-center text-center">
                     <span className="font-mono-num text-[11px] text-[#3f4946] uppercase tracking-wider">
-                      Còn phải trả của{' '}
+                      {activity.status === 'completed' || activity.paymentReady ? 'Còn phải trả của' : 'Công nợ tạm tính của'}{' '}
                       <strong id="current-member-name" className="text-[#00463b]">
                         {selectedMember.name}
                       </strong>
@@ -311,7 +311,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                           rawOweAmount > 0 ? 'text-[#E11D48]' : 'text-[#059669]'
                         }`}
                       >
-                        {selectedMember.amountDue === undefined ? '—' : formatNumberVnd(rawOweAmount)}
+                        {balance.amountDue === undefined ? '—' : formatNumberVnd(rawOweAmount)}
                       </span>
                       <span
                         className={`font-mono-num text-xl font-semibold ${
@@ -352,7 +352,9 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                     </>
                   ) : (
                     <p className="rounded-lg bg-[#F8FAFC] p-3 text-center text-sm text-[#545f73]">
-                      {selectedMember.amountDue === undefined ? 'Chưa tải được số tiền quyết toán.'
+                      {!isClosed ? 'Hoạt động đang diễn ra. VietQR sẽ hiện sau khi người tổ chức kết thúc hoạt động.'
+                        : balance.amountDue === undefined ? 'Chưa tải được số tiền quyết toán.'
+                        : !currentExplanation?.member && activity.paymentReady ? 'Đang kiểm tra số tiền để tạo VietQR…'
                         : rawOweAmount <= 0 ? 'Thành viên không còn khoản phải trả.' : !activity.paymentReady
                         ? 'Mã chuyển khoản sẽ hiện sau khi các hóa đơn được kiểm tra và duyệt.'
                         : 'Người tổ chức cần lưu tài khoản nhận chuyển khoản hợp lệ để tạo mã VietQR.'}
@@ -370,7 +372,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                       className="font-headline text-lg md:text-[20px] font-semibold text-[#0b1c30]"
                     >
                       Vì sao phần chi của {selectedMember.name} là{' '}
-                      {formatVnd(selectedMember.shouldPay)}?
+                      {formatVnd(balance.shouldPay)}?
                     </h3>
                     <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#F0FDF9] text-[#059669] font-mono-num text-[11px] font-semibold self-start sm:self-auto">
                       <span className="material-symbols-outlined text-[14px]">fact_check</span>
@@ -379,6 +381,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                   </div>
 
                   <div className="flex flex-col gap-1.5">
+                    {!currentExplanation?.lines && <p role="status" className="text-sm text-slate-600">{currentExplanation?.error || 'Đang tải phần chia…'}</p>}
                     {memberBreakdownItems.map((it) => (
                       <div
                         key={it.id}
@@ -411,7 +414,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 text-[#3f4946] text-xs">
                               <span className="font-mono-num text-[10px] bg-[#dce9ff] px-1.5 py-0.5 rounded">
-                                {it.invoiceCode}
+                                {it.receiptCode}
                               </span>
                               <span>
                                 Tổng: {formatVnd(it.totalAmount)} • Chia {it.participantCount} người
@@ -428,28 +431,19 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                     ))}
                   </div>
 
-                  {/* Verification Bar */}
-                  <div className="bg-[#eff4ff] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="material-symbols-outlined text-[#059669] text-[24px]">
-                        calculate
-                      </span>
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-sm text-[#0b1c30]" style={{ display: 'none' }}>
-                          Tổng phần chi đã đối soát
-                        </span>
-                        <span className="text-xs text-[#3f4946]">
-                          Đã trừ khoản ứng trước ({formatVnd(selectedMember.advancePaid)})
-                        </span>
-                      </div>
-                    </div>
-                    <span
-                      id="breakdown-total-calc"
-                      className="font-mono-num text-lg font-bold text-[#00463b]"
-                    >
-                      = {formatVnd(selectedMember.shouldPay)}
-                    </span>
-                  </div>
+                  <dl className="grid grid-cols-2 gap-1 rounded-lg bg-[#eff4ff] p-3 text-sm">
+                    <dt>Phần chi</dt><dd className="text-right">{formatVnd(balance.shouldPay)}</dd>
+                    <dt>Đã ứng</dt><dd className="text-right">−{formatVnd(balance.advancePaid)}</dd>
+                    <dt>Đã thanh toán</dt><dd className="text-right">−{formatVnd(balance.amountPaid ?? 0)}</dd>
+                    <dt className="font-semibold">{activity.status === 'completed' || activity.paymentReady ? 'Còn phải trả' : 'Tạm tính'}</dt>
+                    <dd id="breakdown-total-calc" className="text-right font-bold text-[#00463b]">{formatVnd(rawOweAmount)}</dd>
+                  </dl>
+
+                  {savedImages.length > 0 && <div className="space-y-2">
+                    <h4 className="text-sm font-semibold">Ảnh gốc hóa đơn</h4>
+                    {savedImages.map((invoice) => <button key={invoice.id} type="button" className="mr-2 rounded-lg bg-[#eff4ff] px-2 py-1.5 text-sm text-[#00463b]"
+                      onClick={() => void openEvidence(invoice)}>{invoice.title}</button>)}
+                  </div>}
 
                   {/* Original Receipt Evidence Photos: only render images returned by the API. */}
                   {evidencePhotos.length > 0 && <div className="pt-2">
@@ -459,7 +453,7 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                           photo_library
                         </span>
                         <span className="font-semibold text-sm text-[#0b1c30]">
-                          Ảnh gốc hóa đơn đã quét OCR ({EVIDENCE_PHOTOS.length} ảnh tiêu biểu)
+                          Ảnh gốc hóa đơn đã quét OCR ({evidencePhotos.length} ảnh tiêu biểu)
                         </span>
                       </div>
                     </div>

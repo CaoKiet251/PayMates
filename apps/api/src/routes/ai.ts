@@ -56,7 +56,12 @@ aiRoutes.post("/ocr-receipt", async (c) => {
     const form = await c.req.raw.formData().catch(() => null);
     const input = form?.get("image");
     if (!(input instanceof File)) return c.json({ code: "VALIDATION_ERROR", message: "image là bắt buộc." }, 422);
-    return c.json(await parseReceiptImage(input));
+    const started = performance.now();
+    try {
+      return c.json(await parseReceiptImage(input));
+    } finally {
+      console.info("receipt_ocr", { durationMs: Math.round(performance.now() - started) });
+    }
   } catch (error) { return aiError(c, error); }
 });
 
