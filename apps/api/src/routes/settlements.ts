@@ -42,9 +42,10 @@ async function activitySummary(activityId: string, actorId?: string, db: Prisma.
     const advancePaid = paidBy.get(member.personId) ?? 0;
     const shouldPay = owedBy.get(member.personId) ?? 0;
     const netBalance = advancePaid - shouldPay;
+    const amountPaid = repaidBy.get(member.personId) ?? 0;
     const amountDue = member.status === "ACTIVE" && !member.removedAt
-      ? Math.max(0, -netBalance - (repaidBy.get(member.personId) ?? 0)) : 0;
-    return { ...memberView(member), phone: actorId ? member.person.phone : undefined, advancePaid, shouldPay, netBalance, amountDue,
+      ? Math.max(0, -netBalance - amountPaid) : 0;
+    return { ...memberView(member), phone: actorId ? member.person.phone : undefined, advancePaid, shouldPay, netBalance, amountPaid, amountDue,
       paidStatus: amountDue > 0 ? "unpaid" : "settled" };
   });
   return { activityId, totalCost: activity.receipts.reduce((sum, receipt) => sum + receipt.amount, 0), paymentReady, members,

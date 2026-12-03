@@ -239,7 +239,8 @@ function AgentStage({
   task,
   pending,
   expanded,
-  setExpanded,
+  corner,
+  onToggleSize,
   disconnect,
   connect,
   confirmPending,
@@ -251,7 +252,8 @@ function AgentStage({
   task: Workflow | null;
   pending: Action | null;
   expanded: boolean;
-  setExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+  corner: boolean;
+  onToggleSize: () => void;
   disconnect: (hide?: boolean) => void;
   connect: () => Promise<void>;
   confirmPending: () => void;
@@ -261,18 +263,21 @@ function AgentStage({
   const message = error || (status === 'processing' ? 'AI đang xử lý câu trả lời của bạn...' : pending ? 'Tôi đã chuẩn bị xong. Bạn xác nhận để tiếp tục nhé?' : task?.question || (status === 'listening' ? 'Tôi đang lắng nghe bạn...' : status === 'speaking' ? 'Tôi đang nói với bạn...' : 'Tôi có thể giúp gì cho bạn?'));
   const statusLabel = status === 'processing' ? 'Đang xử lý' : status === 'speaking' ? 'Đang nói' : status === 'listening' ? 'Đang lắng nghe' : status === 'connecting' ? 'Đang kết nối' : 'PayMates AI Assistant';
 
-  return <div className={`fixed left-1/2 top-[4.75rem] z-[30] w-[min(980px,calc(100vw-1.5rem))] -translate-x-1/2 transition-all duration-300 ${expanded ? '' : 'max-w-[620px]'}`}>
+  const placement = corner
+    ? 'inset-x-4 bottom-4 max-h-[calc(100dvh_-_6rem)] overflow-y-auto sm:right-5 sm:left-auto sm:w-[38rem] sm:max-w-[calc(100vw_-_2.5rem)]'
+    : 'top-[4.75rem] left-1/2 w-[calc(100%_-_1.5rem)] -translate-x-1/2 ' + (expanded ? 'max-w-[980px]' : 'max-w-[620px]');
+  return <div className={'fixed z-[30] transition-all duration-300 ' + placement}>
     <div className="relative overflow-hidden rounded-[28px] border border-[#d8eee8] bg-[linear-gradient(115deg,#ffffff_0%,#f8fffd_58%,#effbf8_100%)] p-3 shadow-[0_20px_60px_rgba(0,70,59,0.16)] sm:p-5">
       <div className="pointer-events-none absolute -right-20 -top-28 h-64 w-64 rounded-full bg-[#c8f4e8]/50 blur-3xl" />
       <div className="relative flex items-center gap-4 sm:gap-7">
-        <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-[22px] border-2 border-[#b8e8dc] bg-[#003f35] shadow-[0_10px_28px_rgba(0,70,59,0.2)] sm:h-40 sm:w-40 sm:rounded-[26px]">
+        <div className={'relative shrink-0 overflow-hidden rounded-[22px] border-2 border-[#b8e8dc] bg-[#003f35] shadow-[0_10px_28px_rgba(0,70,59,0.2)] ' + (corner ? 'size-14 sm:size-24' : 'size-24 sm:size-40 sm:rounded-[26px]')}>
           <img src={image} alt="PayMates AI Assistant" className="h-full w-full object-cover" />
           <span className={`absolute bottom-2 right-2 h-3 w-3 rounded-full border-2 border-white ${status === 'error' ? 'bg-rose-500' : active ? 'bg-[#1fc59c] shadow-[0_0_0_5px_rgba(31,197,156,0.2)]' : 'bg-[#f1b84b]'}`} />
         </div>
         <div className="min-w-0 flex-1 self-stretch py-1 sm:py-2">
           <div className="flex items-start justify-between gap-3 border-b border-[#dcece8] pb-2">
             <div className="min-w-0"><div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#35b895]" /><h2 className="truncate text-xl font-semibold tracking-tight text-[#073f38] sm:text-[25px]">PayMates AI Assistant</h2></div><p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#5f8c83]">{statusLabel}</p></div>
-            <div className="flex shrink-0 items-center gap-1"><button type="button" onClick={() => setExpanded((value) => !value)} className="rounded-xl p-2 text-[#5f8c83] transition-colors hover:bg-[#e8f8f3]" aria-label={expanded ? 'Thu nhỏ Agent' : 'Mở rộng Agent'}><span className="material-symbols-outlined text-[19px]">{expanded ? 'close_fullscreen' : 'open_in_full'}</span></button><button type="button" onClick={() => disconnect(true)} className="rounded-xl p-2 text-[#5f8c83] transition-colors hover:bg-rose-50 hover:text-rose-600" aria-label="Tắt Agent"><span className="material-symbols-outlined text-[19px]">close</span></button></div>
+            <div className="flex shrink-0 items-center gap-1"><button type="button" onClick={onToggleSize} className="rounded-xl p-2 text-[#5f8c83] transition-colors hover:bg-[#e8f8f3]" aria-label={expanded ? 'Thu nhỏ Agent' : 'Mở rộng Agent'}><svg aria-hidden="true" className="size-[19px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={expanded ? 'M6 18h4v-4m8-8h-4v4M6 18l4-4m8-8-4 4' : 'M6 18v-4m0 4h4m8-12v4m0-4h-4M6 18l4-4m8-8-4 4'} /></svg></button><button type="button" onClick={() => disconnect(true)} className="rounded-xl p-2 text-[#5f8c83] transition-colors hover:bg-rose-50 hover:text-rose-600" aria-label="Tắt Agent"><svg aria-hidden="true" className="size-[19px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg></button></div>
           </div>
           {expanded && <div className="flex min-h-[84px] items-center py-3 sm:min-h-[104px]"><p className="max-w-3xl text-base leading-7 text-[#17253d] sm:text-[20px] sm:leading-8">{message}</p></div>}
           {pending && <div className="flex flex-wrap items-center gap-2 border-t border-[#dcece8] py-3"><span className="text-sm font-semibold text-amber-800">Xác nhận thao tác này?</span><button type="button" onClick={confirmPending} className="rounded-xl bg-[#005344] px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-[#003f35]">Xác nhận</button><button type="button" onClick={cancelPending} className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">Hủy</button></div>}
@@ -287,6 +292,8 @@ function AgentStage({
 export function AiAgentDock({ context, userName, onOpenSurface, onExecuteAction, onActivityDraftPatch, onActivityDraftTranscript, onWorkflowDraftPatch }: { context: Context; userName: string; onOpenSurface: (surface: string, activityId?: string | null, invoiceId?: string | null) => void; onExecuteAction?: (action: Action) => Promise<unknown>; onActivityDraftPatch?: (patch: ActivityVoiceDraftPatch) => void; onActivityDraftTranscript?: (transcript: string) => void; onWorkflowDraftPatch?: (patch: ActivityVoiceWorkflowDraftPatch) => void }) {
   const [visible, setVisible] = useState(true);
   const [expanded, setExpanded] = useState(true);
+  const [detailDockOpen, setDetailDockOpen] = useState(false);
+  const useCornerDock = context.screen === 'activity-detail';
   const [status, setStatus] = useState<'idle' | 'connecting' | 'listening' | 'processing' | 'speaking' | 'error'>('idle');
   const [task, setTask] = useState<Workflow | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
@@ -563,7 +570,12 @@ export function AiAgentDock({ context, userName, onOpenSurface, onExecuteAction,
     } catch (cause) { stream.current?.getTracks().forEach((track) => track.stop()); setError(cause instanceof Error ? cause.message : 'Voice AI chưa sẵn sàng.'); setStatus('error'); } finally { connecting.current = false; }
   }, [execute, playRemoteAudio, send, speak, userName]);
 
-  useEffect(() => { if (!attempted.current) { attempted.current = true; void connect(); } }, [connect]);
+  useEffect(() => {
+    if (visible && (!useCornerDock || detailDockOpen) && !attempted.current) {
+      attempted.current = true;
+      void connect();
+    }
+  }, [connect, detailDockOpen, useCornerDock, visible]);
   useEffect(() => {
     const resumeAudio = () => {
       if (!audioElement.current?.srcObject) return;
@@ -573,9 +585,24 @@ export function AiAgentDock({ context, userName, onOpenSurface, onExecuteAction,
     return () => { window.removeEventListener('pointerdown', resumeAudio); connectionGeneration.current += 1; channel.current?.close(); stream.current?.getTracks().forEach((track) => track.stop()); peer.current?.close(); audioElement.current?.pause(); audioElement.current = null; };
   }, []);
   const image = status === 'listening' ? '/assets/agent/listening.jpg' : status === 'speaking' ? '/assets/agent/smile.jpg' : status === 'error' ? '/assets/agent/agent.jpg' : '/assets/agent/normal.jpg';
-  const compact = !expanded;
-  if (!visible) return <><div className="h-0" aria-hidden="true" /><button type="button" onClick={() => { setVisible(true); attempted.current = false; void connect(); }} className="fixed left-1/2 top-24 z-[30] flex h-14 w-14 -translate-x-1/2 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-[#00463b] shadow-xl" aria-label="Mở PayMates Agent"><img src={image} alt="PayMates Agent" className="h-full w-full object-cover" /></button></>;
-  return <><div className="h-[250px] w-full" aria-hidden="true" /><AgentStage image={image} status={status} error={error} task={task} pending={pending} expanded={expanded} setExpanded={setExpanded} disconnect={disconnect} connect={connect} confirmPending={confirmPending} cancelPending={cancelPending} /></>;
-  // @ts-expect-error Legacy Agent UI retained below for reference during rollout.
-  return <div className="fixed right-5 top-24 z-[80] w-[min(410px,calc(100vw-2rem))]"><div className={`relative overflow-hidden rounded-[24px] border-2 border-[#0d765f]/25 bg-white shadow-2xl ${compact ? 'p-4' : 'p-6'}`}><div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#00463b] via-[#42bfa1] to-[#f2b84b]" /><div className="flex items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><div className={`h-14 w-14 shrink-0 overflow-hidden rounded-2xl border-2 border-[#b8e8dc] bg-[#F0FDF9] shadow-md ${status === 'listening' ? 'ring-4 ring-[#42bfa1]/25' : ''}`}><img src={image} alt="PayMates AI Agent" className="h-full w-full object-cover" /></div><div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">PayMates AI Agent</p><p className="text-xs font-medium text-[#0d765f]">{error || (status === 'connecting' ? 'Đang kết nối voice' : status === 'listening' ? 'Đang lắng nghe bạn' : status === 'speaking' ? 'Agent đang nói' : 'Trợ lý tài chính của bạn')}</p></div></div><div className="flex items-center gap-1"><button type="button" onClick={() => setExpanded((value) => !value)} className="rounded-lg p-1 text-slate-400 hover:bg-[#F0FDF9]" aria-label="Thu nhỏ hoặc mở rộng Agent"><span className="material-symbols-outlined text-[18px]">{compact ? 'open_in_full' : 'close_fullscreen'}</span></button><button type="button" onClick={() => disconnect(true)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100" aria-label="Tắt Agent"><span className="material-symbols-outlined text-[18px]">close</span></button></div></div>{!compact && <div className="mt-4 rounded-2xl bg-gradient-to-br from-[#F0FDF9] to-[#fff8e8] p-3 text-center text-sm text-slate-600">Tôi đang đồng hành cùng bạn trong toàn bộ thao tác PayMates.</div>}{task && <div className="mt-3 rounded-2xl bg-[#F0FDF9] p-3 text-left"><p className="text-xs font-bold uppercase tracking-wide text-[#00463b]">{task.type.replaceAll('_', ' ')}</p><p className="mt-1 text-sm text-slate-700">{task.question}</p>{task.missing.length > 0 && <p className="mt-2 text-[11px] text-slate-500">Còn thiếu: {task.missing.join(' · ')}</p>}</div>}{pending && <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-900">Đang chờ xác nhận: <strong>{pending.action}</strong></p>}{(status === 'idle' || status === 'error') && <button type="button" onClick={() => void connect()} className="mt-3 w-full rounded-xl bg-[#00463b] px-4 py-2.5 text-sm font-semibold text-white">Bắt đầu lại với Agent</button>}</div></div>;
+  if (!visible || (useCornerDock && !detailDockOpen && !pending)) {
+    const placement = useCornerDock ? 'right-4 bottom-4' : 'top-24 left-1/2 -translate-x-1/2';
+    return <button type="button" onClick={() => {
+      setVisible(true);
+      if (useCornerDock) setDetailDockOpen(true);
+      setExpanded(true);
+      attempted.current = true;
+      void connect();
+    }} className={'fixed z-[30] size-12 overflow-hidden rounded-full border-2 border-white bg-[#00463b] shadow-lg ' + placement} aria-label="Mở PayMates Agent">
+      <img src={useCornerDock ? '/assets/agent/smile.jpg' : image} alt="" className="size-full object-cover" />
+    </button>;
+  }
+  return <>
+    {!useCornerDock && <div className="h-[250px] w-full" aria-hidden="true" />}
+    <AgentStage image={image} status={status} error={error} task={task} pending={pending} expanded={expanded} corner={useCornerDock}
+      onToggleSize={() => {
+        if (useCornerDock && !pending) setDetailDockOpen(false);
+        else setExpanded((value) => !value);
+      }} disconnect={disconnect} connect={connect} confirmPending={confirmPending} cancelPending={cancelPending} />
+  </>;
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { invoiceAllocationLines, memberShare } from '../invoice-allocation';
 import { Activity, ScreenId } from '../types';
 import { ASSET_IMAGES, formatNumberVnd, formatVnd } from '../data/seedData';
 import { vietQrAccountNumber, vietQrImage, vietQrPayload } from '../vietqr';
@@ -72,30 +73,22 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
     );
   }
 
-  const memberBreakdownItems = activity.invoices.flatMap((inv) => {
-    const invoiceLine = { id: 'total', name: inv.title, amount: inv.amount, participantIds: inv.participantIds,
-      icon: inv.icon, hasAlcohol: false };
-    const items = inv.items.map((item) => ({ ...item, participantIds: item.participantIds.length ? item.participantIds : inv.participantIds }));
-    const consistent = inv.amount > 0 && items.every((item) => item.amount >= 0 && item.participantIds.length > 0)
-      && items.reduce((sum, item) => sum + item.amount, 0) === inv.amount;
-    return (consistent ? items : [invoiceLine]).flatMap((it) => {
-      const participants = [...it.participantIds].sort();
-      const memberIndex = participants.indexOf(selectedMember.id);
-      if (memberIndex < 0) return [];
-      const count = participants.length;
-      const share = Math.floor(it.amount / count) + (memberIndex < it.amount % count ? 1 : 0);
+  const memberBreakdownItems = activity.invoices.flatMap((inv) =>
+    invoiceAllocationLines(inv).flatMap((it) => {
+      const share = memberShare(it, selectedMember.id);
+      if (share === undefined) return [];
       return {
         id: `${inv.id}-${it.id}`,
         invoiceCode: inv.code,
         name: it.name,
         totalAmount: it.amount,
-        participantCount: count,
+        participantCount: it.participantIds.length,
         share,
         hasAlcohol: it.hasAlcohol,
         icon: it.icon || inv.icon || 'receipt',
       };
-    });
-  });
+    })
+  );
 
   const rawOweAmount = selectedMember.amountDue ?? 0;
   const transferNote = `PM ${activity.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)} ${selectedMember.id.replace(/[^a-z0-9]/gi, '').slice(0, 8)}`.toUpperCase();
@@ -572,17 +565,10 @@ export const PublicViewScreen: React.FC<PublicViewScreenProps> = ({
                             {m.netBalance > 0 ? `+${formatVnd(m.netBalance)}` : formatVnd(m.netBalance)}
                           </td>
                           <td className="py-3.5 px-4 text-right">
-                            {m.role === 'organizer' ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0FDF9] text-[#059669] font-mono-num text-[11px] font-semibold">
-                                <span className="material-symbols-outlined text-[14px]">
-                                  done_all
-                                </span>
-                                Đã ứng tiền
-                              </span>
-                            ) : m.paidStatus === 'paid' || m.paidStatus === 'settled' ? (
+                            {m.paidStatus !== 'unpaid' ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0FDF9] text-[#059669] font-mono-num text-[11px] font-semibold">
                                 <span className="material-symbols-outlined text-[14px]">check</span>
-                                Đã thanh toán
+                                Không còn nợ
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FFF1F2] text-[#E11D48] font-mono-num text-[11px] font-bold">

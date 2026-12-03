@@ -3,9 +3,37 @@ import { activityShareUrl } from '../share-link';
 import { Activity, ScreenId } from '../types';
 import { formatVnd } from '../data/seedData';
 import { ShellLayout } from '../components/ShellLayout';
-import { QrCodeGraphic } from '../components/QrCodeGraphic';
 import { ZaloGroupReminderModal } from '../components/ZaloGroupReminderModal';
 import { PaymentAccountDialog, type PaymentAccount } from '../components/PaymentAccountDialog';
+import { findVietQrBank, vietQrAccountNumber } from '../vietqr';
+import { invoiceAllocationLines } from '../invoice-allocation';
+
+type ActivityTab = 'members' | 'invoices';
+
+const ICONS = {
+  back: 'm10 19-7-7 7-7M3 12h18',
+  activity: 'M3.055 11H5a2 2 0 0 1 2 2v1a2 2 0 0 0 2 2 2 2 0 0 1 2 2v2.945M8 3.935V5.5A2.5 2.5 0 0 0 10.5 8h.5a2 2 0 0 1 2 2 2 2 0 1 0 4 0 2 2 0 0 1 2-2h1.064M15 20.488V18a2 2 0 0 1 2-2h3.064M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+  people: 'M17 20h5v-2a3 3 0 0 0-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 0 1 5.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 0 1 9.288 0M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  calendar: 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Z',
+  share: 'M8.684 13.342a3 3 0 1 1 0-2.684m0 2.684 6.632 3.316m-6.632-6 6.632-3.316m0 0a3 3 0 1 0 5.368-2.684 3 3 0 0 0-5.368 2.684Zm0 9.316a3 3 0 1 0 5.368 2.684 3 3 0 0 0-5.368-2.684Z',
+  copy: 'M8 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2m-6 12h8a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2Z',
+  account: 'M3 10h18M7 15h2m3 0h2m-8 4h12a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3Z',
+  chat: 'M17 8h2a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2v4l-4-4H9a2 2 0 0 1-2-2m2 0 2-2h4a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2v4Z',
+  add: 'M12 4v16m-8-8h16',
+  invoice: 'M9 12h6m-6 4h6m2 5H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5.586A1 1 0 0 1 13.293 3.293L18.707 8.707A1 1 0 0 1 19 9.414V19a2 2 0 0 1-2 2Z',
+  chevron: 'm9 5 7 7-7 7',
+  external: 'M14 4h6v6m0-6-9 9m-1-9H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5',
+};
+
+function ActivityIcon({ name, className = 'size-4' }: { name: keyof typeof ICONS; className?: string }) {
+  return <svg aria-hidden="true" className={className + ' shrink-0'} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d={ICONS[name]} />
+  </svg>;
+}
+
+const SHARE_BUTTON = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold whitespace-nowrap transition-colors';
+const PRIMARY_SHARE_BUTTON = SHARE_BUTTON + ' bg-white text-primary-container shadow-sm hover:bg-emerald-surface';
+const SECONDARY_SHARE_BUTTON = SHARE_BUTTON + ' border border-white/25 bg-white/10 text-white hover:bg-white/20';
 
 interface ActivityDetailScreenProps {
   userName: string;
@@ -18,10 +46,10 @@ interface ActivityDetailScreenProps {
   onOpenVietQr: (amountText: string, payerLabel: string, memo?: string) => void;
   onMarkMemberPaid: (activityId: string, memberId: string) => void;
   onSavePaymentAccount: (account: PaymentAccount) => Promise<void>;
-  onResolveClarification: (activityId: string, invoiceId: string, participantIds: string[]) => void;
+  onResolveClarification: (activityId: string, invoiceId: string, participantIds: string[], splitMode: 'items' | 'equal') => void;
   onUpdateActivityTitle: (activityId: string, newTitle: string) => void;
-  initialActiveTab?: 'members' | 'invoices';
-  onActiveTabChange?: (tab: 'members' | 'invoices') => void;
+  initialActiveTab?: ActivityTab;
+  onActiveTabChange?: (tab: ActivityTab) => void;
   onNotify: (msg: string, icon?: string, variant?: 'default' | 'success' | 'error') => void;
 }
 
@@ -37,19 +65,20 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
   onMarkMemberPaid,
   onSavePaymentAccount,
   onResolveClarification,
-  onUpdateActivityTitle,
   initialActiveTab = 'invoices',
   onActiveTabChange,
   onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<'members' | 'invoices'>(initialActiveTab);
+  const [activeTab, setActiveTab] = useState<ActivityTab>(initialActiveTab);
   const [clarifyInvoiceId, setClarifyInvoiceId] = useState<string | null>(null);
   const [clarifyChoice, setClarifyChoice] = useState<'items' | 'equal'>('items');
   const [openZaloGroupActivityId, setOpenZaloGroupActivityId] = useState<string | null>(null);
   const [openPaymentAccountActivityId, setOpenPaymentAccountActivityId] = useState<string | null>(null);
-  const publicLink = typeof window === 'undefined'
-    ? activity.shareSlug
-    : activityShareUrl(activity.shareSlug, window.location.origin);
+  const hasPaymentAccount = Boolean(findVietQrBank(activity.bankName) && vietQrAccountNumber(activity.bankAccount) && activity.bankHolder.trim());
+  const tabs = [
+    { key: 'members', label: 'Công nợ', count: activity.members.length },
+    { key: 'invoices', label: 'Hóa đơn', count: activity.invoices.length },
+  ] as const;
 
   const clarifyInvoice = activity.invoices.find((invoice) => invoice.id === clarifyInvoiceId);
   const invoiceParticipantIds = clarifyInvoice?.participantIds || [];
@@ -61,17 +90,21 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
     ? invoiceParticipantIds
     : activity.members.map((member) => member.id);
   const selectedClarificationIds = clarifyChoice === 'items' ? suggestedParticipantIds : equalParticipantIds;
-  const selectedClarificationMembers = activity.members.filter((member) => selectedClarificationIds.includes(member.id));
-  const clarificationPerPerson = Math.round((clarifyInvoice?.amount || 0) / Math.max(1, selectedClarificationIds.length));
+  const suggestedClarificationMembers = activity.members.filter((member) => suggestedParticipantIds.includes(member.id));
 
-  const progressRatio = Math.min(
-    100,
-    Math.round(
-      ((activity.collectedAmount || 0) /
-        Math.max(1, activity.collectedAmount + activity.needToRecover)) *
-        100
-    )
-  );
+  function selectTab(tab: ActivityTab) {
+    setActiveTab(tab);
+    onActiveTabChange?.(tab);
+  }
+
+  async function copyPublicLink() {
+    try {
+      await navigator.clipboard.writeText(activityShareUrl(activity.shareSlug, window.location.origin));
+      onNotify('Đã sao chép link đối soát.', 'content_copy', 'success');
+    } catch {
+      onNotify('Không thể sao chép link. Bạn có thể mở trang đối soát và sao chép địa chỉ.', 'error', 'error');
+    }
+  }
 
   return (
     <ShellLayout
@@ -81,260 +114,116 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
       onLogout={onLogout}
       onNotify={(msg) => onNotify(msg)}
       breadcrumb={
-        <>
-          <span>Danh sách hoạt động</span>
-          <span>/</span>
-          <span className="text-[#00463b] font-semibold">{activity.title}</span>
-        </>
+        <nav aria-label="Vị trí hiện tại" className="flex min-w-0 items-center gap-2 text-sm">
+          <button type="button" onClick={() => onNavigate('overview')} className="shrink-0 hover:text-primary-container">Danh sách</button>
+          <span aria-hidden="true" className="text-slate-400">/</span>
+          <span aria-current="page" className="truncate font-semibold text-slate-800">{activity.title}</span>
+        </nav>
       }
     >
-      <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto flex flex-col gap-5 sm:gap-6 w-full pb-20">
-        {/* Back Link */}
-        <div className="flex items-center justify-between">
-          <a
-            href="#danh-sach-hoat-dong"
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('overview');
-            }}
-            className="inline-flex items-center gap-1.5 text-[#00463b] font-semibold text-[13px] sm:text-[14px] hover:text-[#0d5f52] transition-colors group cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[18px] sm:text-[20px] transition-transform group-hover:-translate-x-1">
-              arrow_back
-            </span>
-            <span>Quay lại danh sách hoạt động</span>
-          </a>
+      <div className="mx-auto w-full max-w-5xl space-y-5 px-4 pt-6 pb-24 sm:space-y-6 sm:px-6 sm:pt-8">
+        <button type="button" onClick={() => onNavigate('overview')} className="-ml-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-primary-container hover:bg-emerald-surface">
+          <ActivityIcon name="back" /> Danh sách hoạt động
+        </button>
 
-        </div>
-
-        {/* 1. Activity Banner & 3 Financial Metric Cards */}
-        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6 flex flex-col gap-4 relative overflow-hidden border border-[#E2E8F0]/60">
-          <div className="absolute -right-16 -top-16 w-64 h-64 bg-[#00463b]/5 rounded-full blur-3xl pointer-events-none" />
-          <div className="flex flex-col gap-1.5 z-10">
-            <h1
-              id="activity-main-heading"
-              className="font-headline text-[22px] sm:text-[28px] lg:text-[32px] font-bold text-[#0b1c30] leading-tight"
-            >
+        <section aria-labelledby="activity-main-heading" className="flex items-start gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:items-center sm:gap-4 sm:p-6">
+          <span className="grid size-12 shrink-0 place-items-center rounded-xl border border-primary-container/15 bg-emerald-surface text-primary-container">
+            <ActivityIcon name="activity" className="size-6" />
+          </span>
+          <div className="min-w-0 space-y-2">
+            <h1 id="activity-main-heading" className="text-xl leading-tight font-bold wrap-break-word text-slate-900 sm:text-2xl">
               {activity.title}
             </h1>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-[#545f73]">
-              <span>{activity.groupName}</span>
-              <span>•</span>
-              <span>{activity.dateRange}</span>
-            </div>
-          </div>
-
-          {/* 3 Metric Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 pt-1 z-10">
-            <div className="bg-[#F8FAFC] rounded-xl p-4 flex flex-col justify-between border border-[#E2E8F0] shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-mono-num text-[11px] text-[#545f73] uppercase font-semibold">
-                  Tổng chi phí
-                </span>
-                <div className="w-8 h-8 rounded-lg bg-[#e5eeff] flex items-center justify-center text-[#00463b]">
-                  <span className="material-symbols-outlined text-[18px]">receipt</span>
-                </div>
-              </div>
-              <div className="mt-3">
-                <span
-                  id="metric-total-cost"
-                  className="font-mono-num text-[20px] text-[#0F172A] font-bold"
-                >
-                  {formatVnd(activity.totalCost)}
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-[#F8FAFC] rounded-xl p-4 flex flex-col justify-between border border-[#E2E8F0] shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-mono-num text-[11px] text-[#545f73] uppercase font-semibold">
-                  Bạn đã ứng trước
-                </span>
-                <div className="w-8 h-8 rounded-lg bg-[#00463b]/10 flex items-center justify-center text-[#00463b]">
-                  <span className="material-symbols-outlined text-[18px]">paid</span>
-                </div>
-              </div>
-              <div className="mt-3">
-                <span className="font-mono-num text-[20px] text-[#00463b] font-bold">
-                  {formatVnd(activity.advancePaid)}
-                </span>
-              </div>
-            </div>
-
-            <div className="bg-[#F0FDF9] rounded-xl p-4 flex flex-col justify-between border border-[#00463b]/20 shadow-xs sm:col-span-2 lg:col-span-1">
-              <div className="flex items-center justify-between">
-                <span className="font-mono-num text-[11px] text-[#00463b] uppercase font-bold">
-                  Cần thu hồi
-                </span>
-                <span
-                  id="metric-settled-count"
-                  className="font-mono-num text-[11px] px-2 py-0.5 rounded-full bg-white text-[#00463b] font-semibold shadow-xs"
-                >
-                  {activity.settledCount}/{activity.totalMembers} đã chuyển
-                </span>
-              </div>
-              <div className="mt-3">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span
-                    id="metric-need-recover"
-                    className="font-mono-num text-[20px] text-[#00463b] font-bold"
-                  >
-                    {formatVnd(activity.needToRecover)}
-                  </span>
-                  <span id="metric-collected" className="text-[12px] text-[#059669] font-semibold">
-                    Đã thu: {formatVnd(activity.collectedAmount)}
-                  </span>
-                </div>
-                <div className="w-full bg-white rounded-full h-2 mt-2 overflow-hidden flex">
-                  <div
-                    id="progress-bar-fill"
-                    className="bg-[#00463b] h-2 rounded-full transition-all duration-500"
-                    style={{ width: `${Math.max(15, progressRatio)}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. Public Share & QR Hub Banner */}
-        <div
-          onClick={onOpenPublicView}
-          className="bg-gradient-to-r from-[#0d5f52] via-[#00463b] to-[#0d5f52] text-white rounded-xl shadow-md p-4 sm:p-6 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 sm:gap-6 cursor-pointer hover:brightness-105 transition-all"
-        >
-          <div className="flex items-start gap-3 sm:gap-4 flex-1">
-            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-white/15 backdrop-blur-md flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[24px] sm:text-[28px] text-[#a9f0df]">
-                share_windows
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-primary-container/15 bg-emerald-surface px-2.5 py-1 text-xs font-medium text-primary-container">
+                <ActivityIcon name="people" className="size-3.5" />
+                <span className="wrap-break-word">{activity.groupName}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <ActivityIcon name="calendar" className="size-3.5" /> {activity.dateRange}
               </span>
             </div>
-            <div className="flex flex-col gap-2 min-w-0 flex-1">
-              <div>
-                <h2 className="font-headline text-lg sm:text-[20px] text-white font-bold">
-                  Liên kết chia sẻ &amp; Thu tiền
-                </h2>
-                <p className="text-xs sm:text-[13px] text-white/80 mt-0.5">
-                  Mọi thành viên đều có thể mở trang đối soát công khai và quét VietQR 1-chạm
+          </div>
+        </section>
+
+        <section aria-labelledby="activity-share-heading" className="flex flex-col gap-4 rounded-2xl bg-primary-container p-4 text-white shadow-sm sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3.5">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/15">
+              <ActivityIcon name="share" className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h2 id="activity-share-heading" className="text-base font-semibold">Chia sẻ &amp; Thu tiền</h2>
+              {hasPaymentAccount ? (
+                <button type="button" onClick={onOpenPublicView} className="mt-1 inline-flex min-h-6 items-center gap-1 text-left text-sm text-emerald-50 underline decoration-emerald-100/50 underline-offset-4 hover:decoration-white">
+                  Mở trang đối soát công khai <ActivityIcon name="external" className="size-3.5" />
+                </button>
+              ) : (
+                <p className="mt-1 text-sm text-emerald-50">
+                  {activity.canManagePaymentAccount
+                    ? 'Thêm tài khoản nhận tiền để chia sẻ trang đối soát.'
+                    : 'Trưởng nhóm cần thêm tài khoản nhận tiền để chia sẻ trang đối soát.'}
                 </p>
-              </div>
-              <div
-                className="flex flex-wrap items-center gap-2 pt-1"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={onOpenPublicView}
-                  className="flex items-center bg-white/10 backdrop-blur-md rounded-lg px-2.5 py-1.5 text-white font-mono-num text-xs sm:text-[13px] border border-white/15 hover:bg-white/20 transition-colors cursor-pointer"
-                >
-                  <span className="text-[#a9f0df] font-semibold truncate">{activity.shareSlug}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(publicLink);
-                    onNotify(`Đã sao chép liên kết: ${publicLink}`, 'content_copy', 'success');
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-white text-[#00463b] font-semibold text-xs sm:text-[13px] hover:bg-[#F0FDF9] transition-colors flex items-center gap-1 shadow-sm cursor-pointer shrink-0"
-                >
-                  <span className="material-symbols-outlined text-[16px]">content_copy</span>
-                  Sao chép link
-                </button>
-                {activity.canManagePaymentAccount && (
-                  <button type="button" onClick={() => setOpenPaymentAccountActivityId(activity.id)}
-                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs sm:text-[13px] transition-colors cursor-pointer shrink-0">
-                    Tài khoản nhận tiền
-                  </button>
-                )}
-                {activity.canSendZaloReminders && (
-                  <button
-                    type="button"
-                    onClick={() => setOpenZaloGroupActivityId(activity.id)}
-                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white font-semibold text-xs sm:text-[13px] transition-colors flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">group</span>
-                    Gửi vào nhóm Zalo
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
 
-          {/* Live QR Preview Block */}
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenVietQr(
-                formatVnd(activity.needToRecover),
-                `${activity.title} (Khoản còn thiếu)`
-              );
-            }}
-            className="hidden"
-          >
-            <div className="w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-lg p-1.5 shadow-sm flex items-center justify-center shrink-0">
-              <QrCodeGraphic sizeClass="w-full h-full" />
-            </div>
-            <div className="flex flex-col text-left">
-              <span className="font-mono-num text-[10px] text-[#a9f0df] uppercase font-semibold">
-                TÀI KHOẢN NHẬN TIỀN
-              </span>
-              <span className="text-[13px] sm:text-[14px] text-white font-semibold">
-                {activity.bankName}
-              </span>
-              <span className="font-mono-num text-xs sm:text-[13px] text-[#8fd6c6]">
-                {activity.bankAccount}
-              </span>
-              <span className="text-[#a9f0df] text-xs font-semibold hover:underline mt-0.5 flex items-center gap-0.5">
-                Mở to mã QR <span className="material-symbols-outlined text-[13px]">open_in_new</span>
-              </span>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasPaymentAccount && (
+              <button type="button" onClick={() => void copyPublicLink()} className={PRIMARY_SHARE_BUTTON}>
+                <ActivityIcon name="copy" /> Sao chép link
+              </button>
+            )}
+            {activity.canManagePaymentAccount && (
+              <button type="button" onClick={() => setOpenPaymentAccountActivityId(activity.id)}
+                className={hasPaymentAccount ? SECONDARY_SHARE_BUTTON : PRIMARY_SHARE_BUTTON}>
+                <ActivityIcon name="account" /> {hasPaymentAccount ? 'Tài khoản nhận' : 'Thêm tài khoản'}
+              </button>
+            )}
+            {hasPaymentAccount && activity.canSendZaloReminders && (
+              <button type="button" onClick={() => setOpenZaloGroupActivityId(activity.id)} className={SECONDARY_SHARE_BUTTON}>
+                <ActivityIcon name="chat" /> Gửi nhóm Zalo
+              </button>
+            )}
           </div>
-        </div>
+        </section>
 
-        {/* Tab Bar & Add Invoice CTA */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#E2E8F0] gap-3 pb-2 sm:pb-0">
-          <div className="flex items-center gap-4 overflow-x-auto">
-            <button
-              id="tab-btn-members"
-              type="button"
-              onClick={() => { setActiveTab('members'); onActiveTabChange?.('members'); }}
-              className={`flex items-center gap-1.5 pb-2.5 text-xs sm:text-[14px] transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'members'
-                  ? 'text-[#00463b] font-bold border-b-2 border-[#00463b]'
-                  : 'text-[#545f73] hover:text-[#0b1c30] font-semibold'
-              }`}
+        <section aria-label="Công nợ và hóa đơn" className="space-y-4">
+          <div className="flex flex-col items-stretch justify-between gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center">
+            <div role="tablist" aria-label="Công nợ và hóa đơn" className="flex flex-wrap items-center gap-2"
+              onKeyDown={(event) => {
+                let next: ActivityTab;
+                switch (event.key) {
+                  case 'Home': next = 'members'; break;
+                  case 'End': next = 'invoices'; break;
+                  case 'ArrowLeft':
+                  case 'ArrowRight': next = activeTab === 'members' ? 'invoices' : 'members'; break;
+                  default: return;
+                }
+                event.preventDefault();
+                selectTab(next);
+                event.currentTarget.querySelector<HTMLButtonElement>('#tab-btn-' + next)?.focus();
+              }}
             >
-              <span className="material-symbols-outlined text-[18px]">account_balance</span>
-              Bảng tổng hợp công nợ {activity.members.length} thành viên
-            </button>
-            <button
-              id="tab-btn-invoices"
-              type="button"
-              onClick={() => { setActiveTab('invoices'); onActiveTabChange?.('invoices'); }}
-              className={`flex items-center gap-1.5 pb-2.5 text-xs sm:text-[14px] transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'invoices'
-                  ? 'text-[#00463b] font-bold border-b-2 border-[#00463b]'
-                  : 'text-[#545f73] hover:text-[#0b1c30] font-semibold'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-              Danh sách Hóa đơn chi tiết ({activity.invoices.length})
-            </button>
-          </div>
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={onOpenAddInvoice}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#00463b] text-white font-semibold text-xs sm:text-[13px] hover:bg-[#0d5f52] transition-all shadow-sm active:scale-95 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]">add_a_photo</span>
-              <span>Thêm hóa đơn mới</span>
+              {tabs.map(({ key, label, count }) => {
+                const selected = key === activeTab;
+                return <button key={key} type="button" role="tab" id={'tab-btn-' + key} aria-selected={selected}
+                  aria-controls={'section-' + key} tabIndex={selected ? 0 : -1} onClick={() => selectTab(key)}
+                  className={'inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ' +
+                    (selected ? 'bg-primary-container/10 text-primary-container' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900')}>
+                  {label}
+                  <span className={'rounded-full px-1.5 py-0.5 text-xs tabular-nums ' + (selected ? 'bg-primary-container text-white' : 'bg-slate-200 text-slate-700')}>
+                    {count}
+                  </span>
+                </button>;
+              })}
+            </div>
+            <button type="button" onClick={onOpenAddInvoice} className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-xl bg-primary-container px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-deep sm:self-auto">
+              <ActivityIcon name="add" /> Thêm hóa đơn
             </button>
           </div>
-        </div>
 
-        {/* TAB 1: MEMBERS BREAKDOWN */}
-        {activeTab === 'members' && (
-          <div id="section-members" className="flex flex-col gap-4">
+          <div id="section-members" role="tabpanel" aria-labelledby="tab-btn-members" hidden={activeTab !== 'members'} className="space-y-4">
+            <ActivityFinancialSummary activity={activity} />
             <div className="bg-white rounded-xl shadow-sm overflow-hidden border border-[#E2E8F0]">
               <div className="p-4 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2E8F0]">
                 <div>
@@ -366,7 +255,8 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                       <th className="py-3 px-4">Thành viên</th>
                       <th className="py-3 px-4 text-right">Đã ứng trước</th>
                       <th className="py-3 px-4 text-right">Phải chi</th>
-                      <th className="py-3 px-4 text-right">Chênh lệch / Cần thu</th>
+                      <th className="py-3 px-4 text-right">Chênh lệch trước thu</th>
+                      <th className="py-3 px-4 text-right">Còn phải trả</th>
                       <th className="py-3 px-4 text-center">Trạng thái</th>
                       <th className="py-3 px-4 text-right">Hành động</th>
                     </tr>
@@ -430,6 +320,9 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                             </span>
                           )}
                         </td>
+                        <td className="py-3.5 px-4 text-right font-mono-num text-[#545f73]">
+                          {m.amountDue === undefined ? '—' : formatVnd(m.amountDue)}
+                        </td>
                         <td className="py-3.5 px-4 text-center">
                           {m.paidStatus === 'organizer' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F0FDF9] text-[#00463b] font-mono-num text-[10px] font-semibold">
@@ -440,7 +333,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                               <span className="material-symbols-outlined text-[13px]">
                                 check_circle
                               </span>
-                              Đã thanh toán
+                              Không còn nợ
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FFF1F2] text-[#E11D48] font-mono-num text-[10px] font-semibold">
@@ -485,102 +378,66 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
               </div>
             </div>
           </div>
-        )}
 
-        {/* TAB 2: INVOICES LIST */}
-        {activeTab === 'invoices' && (
-          <div id="section-invoices" className="flex flex-col gap-3">
-            {activity.invoices.map((inv) => {
-              const isClarify = inv.status === 'clarification';
+          <div id="section-invoices" role="tabpanel" aria-labelledby="tab-btn-invoices" hidden={activeTab !== 'invoices'} className="space-y-3">
+            {activity.invoices.length === 0 && (
+              <p className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-sm text-slate-600">
+                Chưa có hóa đơn cho hoạt động này.
+              </p>
+            )}
+            {activity.invoices.map((invoice) => {
+              const needsClarification = invoice.status === 'clarification';
+              const participantCount = new Set(invoiceAllocationLines(invoice).flatMap((line) => line.participantIds)).size;
               return (
-                <div
-                  key={inv.id}
-                  className={`rounded-xl p-3.5 sm:p-4 shadow-sm hover:shadow-md transition-shadow flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-                    isClarify
-                      ? 'bg-[#FFFBEB]/60 border-2 border-[#B45309]/40'
-                      : 'bg-white border border-[#E2E8F0]'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
-                    <div
-                      className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                        isClarify
-                          ? 'bg-[#FFFBEB] text-[#B45309]'
-                          : 'bg-[#00463b]/10 text-[#00463b]'
-                      }`}
-                    >
-                      <span className="material-symbols-outlined text-[22px]">{inv.icon}</span>
-                    </div>
-                    <div className="flex flex-col gap-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold text-[14px] sm:text-[15px] text-[#0b1c30]">
-                          {inv.title}
-                        </h3>
-                        {isClarify ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#B45309] font-mono-num text-[10px] font-semibold border border-[#B45309]/25">
-                            <span className="material-symbols-outlined text-[12px]">warning</span>
-                            Cần làm rõ
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F0FDF9] text-[#00463b] font-mono-num text-[10px] font-semibold">
-                            Đã duyệt
-                          </span>
-                        )}
+                <article key={invoice.id} className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-primary-container/30 sm:flex-row sm:items-center sm:p-5">
+                  <div className="flex min-w-0 items-start gap-3.5">
+                    <span className={'grid size-10 shrink-0 place-items-center rounded-xl ' +
+                      (needsClarification ? 'bg-amber-50 text-amber-800' : 'bg-emerald-surface text-primary-container')}>
+                      <ActivityIcon name="invoice" className="size-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <h3 className="text-sm font-semibold wrap-break-word text-slate-900 sm:text-base">{invoice.title}</h3>
+                        <span className={'rounded-full border px-2 py-0.5 text-[11px] font-semibold ' +
+                          (needsClarification ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-primary-container/15 bg-emerald-surface text-primary-container')}>
+                          {needsClarification ? 'Cần làm rõ' : 'Đã duyệt'}
+                        </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#545f73] text-xs sm:text-[13px]">
-                        <span>Người ứng: {inv.payerName}</span>
-                        <span>•</span>
-                        <span>{inv.participantIds.length} người</span>
-                        {inv.perPersonNote && (
-                          <>
-                            <span>•</span>
-                            <span className="font-mono-num text-[#00463b] font-semibold">
-                              {inv.perPersonNote}
-                            </span>
-                          </>
-                        )}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 sm:text-sm">
+                        <span>Người ứng: <strong className="font-medium text-slate-800">{invoice.payerName}</strong></span>
+                        <span aria-hidden="true" className="text-slate-400">•</span>
+                        <span>{participantCount} người</span>
+                        {invoice.perPersonNote && <span className="font-medium text-primary-container">{invoice.perPersonNote}</span>}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between md:justify-end gap-2.5 pt-2 md:pt-0 border-t md:border-t-0 border-[#E2E8F0]/50 shrink-0">
-                    <div className="text-left md:text-right mr-1">
-                      <span className="font-mono-num text-[10px] text-[#545f73] block">
-                        Số tiền thanh toán
-                      </span>
-                      <span className="font-mono-num text-[16px] sm:text-[18px] text-[#0F172A] font-bold">
-                        {formatVnd(inv.amount)}
-                      </span>
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-slate-100 pt-3 sm:shrink-0 sm:justify-end sm:border-t-0 sm:pt-0">
+                    <div className="sm:text-right">
+                      <span className="block text-xs text-slate-500">Số tiền</span>
+                      <strong className="text-base text-slate-900 tabular-nums whitespace-nowrap">{formatVnd(invoice.amount)}</strong>
                     </div>
-
-                    {isClarify && (
-                      <button
-                        type="button"
-              onClick={() => { setClarifyChoice('items'); setClarifyInvoiceId(inv.id); }}
-                        className="px-3 py-1.5 rounded-lg bg-[#B45309] hover:bg-[#824400] text-white font-semibold text-xs flex items-center gap-1 shadow-xs cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[15px]">smart_toy</span>
-                        Làm rõ với AI
+                    <div className="flex flex-wrap items-center gap-2">
+                      {needsClarification && (
+                        <button type="button" onClick={() => {
+                          setClarifyChoice('items');
+                          setClarifyInvoiceId(invoice.id);
+                        }} className="inline-flex min-h-10 items-center rounded-xl border border-amber-200 bg-amber-50 px-3 text-sm font-semibold text-amber-800 hover:bg-amber-100">
+                          Làm rõ với AI
+                        </button>
+                      )}
+                      <button type="button" onClick={() => onOpenInvoiceDetail(invoice.id)}
+                        aria-label={'Chi tiết ' + invoice.title}
+                        className="inline-flex min-h-10 items-center justify-center gap-1 rounded-xl bg-slate-100 px-3 text-sm font-semibold text-slate-700 hover:bg-primary-container hover:text-white">
+                        Chi tiết <ActivityIcon name="chevron" />
                       </button>
-                    )}
-
-                    <a
-                      href={`#hoa-don-${inv.id}`}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        onOpenInvoiceDetail(inv.id);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-[#eff4ff] hover:bg-[#00463b] hover:text-white text-[#00463b] font-semibold text-xs sm:text-[13px] transition-colors flex items-center gap-1 cursor-pointer"
-                    >
-                      <span>Chi tiết</span>
-                      <span className="material-symbols-outlined text-[16px]">chevron_right</span>
-                    </a>
+                    </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
-        )}
+        </section>
       </div>
 
       {/* AI CLARIFICATION MODAL */}
@@ -648,7 +505,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                 </div>
                 <button type="button" onClick={() => setClarifyChoice('items')} className={`rounded-lg border-2 p-3 text-left ${clarifyChoice === 'items' ? 'border-[#00463b] bg-[#F0FDF9]/40' : 'border-[#E2E8F0]'}`}>
                   <div className="text-[13px] font-bold text-[#00463b]">Theo nhóm người dùng item</div>
-                  <div className="mt-1 text-xs text-[#545f73]">{selectedClarificationMembers.map((member) => member.name).join(', ') || 'Các thành viên liên quan'} · khoảng {formatVnd(clarificationPerPerson)}/người</div>
+                  <div className="mt-1 text-xs text-[#545f73]">{suggestedClarificationMembers.map((member) => member.name).join(', ') || 'Các thành viên liên quan'}</div>
                 </button>
                 <button type="button" onClick={() => setClarifyChoice('equal')} className={`rounded-lg border-2 p-3 text-left ${clarifyChoice === 'equal' ? 'border-[#00463b] bg-[#F0FDF9]/40' : 'border-[#E2E8F0]'}`}>
                   <div className="text-[13px] font-bold text-[#0b1c30]">Chia đều theo người tham gia hóa đơn</div>
@@ -707,7 +564,7 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onResolveClarification(activity.id, clarifyInvoiceId, selectedClarificationIds);
+                    onResolveClarification(activity.id, clarifyInvoiceId, selectedClarificationIds, clarifyChoice);
                     setClarifyInvoiceId(null);
                   }}
                   className="px-4 py-2 rounded-lg bg-[#00463b] text-white hover:bg-[#0d5f52] font-semibold text-[13px] flex items-center gap-1.5 shadow-sm cursor-pointer"
@@ -721,12 +578,50 @@ export const ActivityDetailScreen: React.FC<ActivityDetailScreenProps> = ({
         </div>
       )}
 
-      {openZaloGroupActivityId === activity.id && (
-        <ZaloGroupReminderModal activityId={activity.id} onClose={() => setOpenZaloGroupActivityId(null)} />
+      {hasPaymentAccount && activity.canSendZaloReminders && (
+        <ZaloGroupReminderModal key={activity.id} activityId={activity.id} open={openZaloGroupActivityId === activity.id}
+          onClose={() => setOpenZaloGroupActivityId(null)} />
       )}
-      {openPaymentAccountActivityId === activity.id && (
+      {activity.canManagePaymentAccount && openPaymentAccountActivityId === activity.id && (
         <PaymentAccountDialog account={activity} onSave={onSavePaymentAccount} onClose={() => setOpenPaymentAccountActivityId(null)} />
       )}
     </ShellLayout>
   );
 };
+
+function ActivityFinancialSummary({ activity }: { activity: Activity }) {
+  const advances = activity.members.filter((member) => member.advancePaid > 0);
+  const totalToCollect = activity.collectedAmount + activity.needToRecover;
+  const progress = totalToCollect > 0 ? Math.round((activity.collectedAmount / totalToCollect) * 100) : 0;
+
+  return <dl className="grid gap-3 sm:grid-cols-3">
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <dt className="text-xs font-semibold text-slate-600">Tổng chi phí</dt>
+      <dd id="metric-total-cost" className="mt-2 text-xl font-bold text-slate-900 tabular-nums">{formatVnd(activity.totalCost)}</dd>
+    </div>
+    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <dt className="text-xs font-semibold text-slate-600">Tiền tạm ứng của nhóm</dt>
+      <dd>
+        <p id="metric-advance-paid" className="mt-2 text-xl font-bold text-primary-container tabular-nums">{formatVnd(activity.advancePaid)}</p>
+        {advances.length > 0 && <ul className="mt-2 space-y-1 text-xs text-slate-600">
+          {advances.map((member) => <li key={member.id} className="flex justify-between gap-2">
+            <span>{member.name}</span><span className="shrink-0 tabular-nums">{formatVnd(member.advancePaid)}</span>
+          </li>)}
+        </ul>}
+      </dd>
+    </div>
+    <div className="rounded-xl border border-primary-container/20 bg-emerald-surface p-4">
+      <dt className="text-xs font-semibold text-primary-container">Cần thu hồi</dt>
+      <dd className="mt-2 space-y-2 text-primary-container">
+        <p id="metric-need-recover" className="text-xl font-bold tabular-nums">{formatVnd(activity.needToRecover)}</p>
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+          <span id="metric-collected">Đã thu {formatVnd(activity.collectedAmount)}</span>
+          <span id="metric-settled-count">{activity.settledCount}/{activity.totalMembers} không còn nợ</span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-white" role="progressbar" aria-label="Tỷ lệ đã thu" aria-valuenow={progress}>
+          <div id="progress-bar-fill" className="h-full rounded-full bg-primary-container" style={{ width: progress + '%' }} />
+        </div>
+      </dd>
+    </div>
+  </dl>;
+}

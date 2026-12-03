@@ -113,8 +113,8 @@ function mapGroup(group: ApiGroup): SavedGroup {
   return { id: group.id, name: group.name, description: group.description || '', emoji: group.emoji || '👥', memberCount: group.memberCount, memberNames: group.memberNames };
 }
 
-function mapActivity(detail: ApiActivityDetail, summary?: ApiSummary): Activity {
-  const summaryMembers = new Map((summary?.members || []).map((member) => [member.id, member]));
+function mapActivity(detail: ApiActivityDetail, summary: ApiSummary): Activity {
+  const summaryMembers = new Map(summary.members.map((member) => [member.id, member]));
   const detailMembers = Array.isArray(detail.members) ? detail.members : [];
   const members = detailMembers.map<MemberSettlement>((member) => {
     const totals = summaryMembers.get(member.id);
@@ -139,97 +139,16 @@ function mapActivity(detail: ApiActivityDetail, summary?: ApiSummary): Activity 
     payerId: invoice.payerId, payerName: invoice.payerName, participantIds: invoice.participantIds, status: invoice.status as 'approved' | 'clarification', icon: 'receipt_long',
     items: invoice.items.map((item) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participantIds, icon: 'restaurant' })),
   }));
-  const organizer = members.find((member) => member.role === 'organizer') || members[0];
+  const advancePaid = members.reduce((sum, member) => sum + member.advancePaid, 0);
   const needToRecover = members.reduce((sum, member) => sum + (member.amountDue ?? 0), 0);
-  const collectedAmount = members.reduce((sum, member) => sum + Math.max(0, -member.netBalance - (member.amountDue ?? 0)), 0);
+  const collectedAmount = summary.members.reduce((sum, member) => sum + (member.amountPaid ??
+    (member.status === 'active' ? Math.max(0, -member.netBalance - member.amountDue) : 0)), 0);
   return {
     id: detail.id, title: detail.title, groupName: detail.description || 'Hoạt động PayMates', dateRange: detail.startsAt ? new Date(detail.startsAt).toLocaleDateString('vi-VN') : 'Chưa đặt ngày',
     organizerName: detail.organizer.name, organizerPhone: detail.organizer.phone || '', bankName: detail.bankName || '', bankAccount: detail.bankAccount || '', bankHolder: detail.bankHolder || '', shareSlug: `/p/${detail.id}`,
-    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary?.totalCost ?? detail.totalCost, advancePaid: organizer?.advancePaid || 0, needToRecover, collectedAmount, canSendZaloReminders: detail.canSendZaloReminders,
-    canManagePaymentAccount: detail.canManagePaymentAccount, paymentReady: summary?.paymentReady,
-    settledCount: summary?.settledCount || members.filter((member) => member.paidStatus !== 'unpaid').length, totalMembers: members.length, progressPercent: Math.round(((summary?.settledCount || 0) / Math.max(1, members.length)) * 100), members, invoices,
-  };
-}
-
-function recalculateActivityMetrics(activity: Activity): Activity {
-  const memberTotals = new Map<string, { advancePaid: number; shouldPay: number }>();
-  activity.members.forEach((m) => {
-    memberTotals.set(m.id, { advancePaid: 0, shouldPay: 0 });
-  });
-
-  let totalCost = 0;
-  activity.invoices.forEach((inv) => {
-    totalCost += inv.amount;
-    const payerEntry = memberTotals.get(inv.payerId);
-    if (payerEntry) {
-      payerEntry.advancePaid += inv.amount;
-    }
-    if (inv.items.length > 0) {
-      inv.items.forEach((it) => {
-        const parts = it.participantIds.length > 0 ? it.participantIds : inv.participantIds;
-        const share = it.amount / Math.max(1, parts.length);
-        parts.forEach((pid) => {
-          const entry = memberTotals.get(pid);
-          if (entry) entry.shouldPay += share;
-        });
-      });
-    } else {
-      const share = inv.amount / Math.max(1, inv.participantIds.length);
-      inv.participantIds.forEach((pid) => {
-        const entry = memberTotals.get(pid);
-        if (entry) entry.shouldPay += share;
-      });
-    }
-  });
-
-  const updatedMembers = activity.members.map((m) => {
-    const calc = memberTotals.get(m.id) || { advancePaid: m.advancePaid, shouldPay: m.shouldPay };
-    const adv = Math.round(calc.advancePaid);
-    const shp = Math.round(calc.shouldPay);
-    return {
-      ...m,
-      advancePaid: adv,
-      shouldPay: shp,
-      netBalance: adv - shp,
-    };
-  });
-
-  const organizer = updatedMembers[0];
-  let needToRecover = 0;
-  let collectedAmount = 0;
-  let settledCount = 0;
-
-  updatedMembers.forEach((m) => {
-    if (m.paidStatus === 'organizer' || m.paidStatus === 'paid' || m.paidStatus === 'settled') {
-      settledCount += 1;
-      if (m.netBalance < 0 && (m.paidStatus === 'paid' || m.paidStatus === 'settled')) {
-        collectedAmount += Math.abs(m.netBalance);
-      }
-    } else if (m.netBalance < 0) {
-      needToRecover += Math.abs(m.netBalance);
-    }
-  });
-
-  const hasClarification = activity.invoices.some((inv) => inv.status === 'clarification');
-  const nextStatus = hasClarification
-    ? 'clarification'
-    : needToRecover === 0
-    ? 'completed'
-    : activity.status === 'clarification'
-    ? 'settlement'
-    : activity.status;
-
-  return {
-    ...activity,
-    status: nextStatus,
-    totalCost,
-    advancePaid: organizer ? organizer.advancePaid : totalCost,
-    needToRecover,
-    collectedAmount,
-    settledCount,
-    totalMembers: Math.max(activity.totalMembers, updatedMembers.length),
-    progressPercent: Math.round((settledCount / Math.max(1, updatedMembers.length)) * 100),
-    members: updatedMembers,
+    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary.totalCost, advancePaid, needToRecover, collectedAmount, canSendZaloReminders: detail.canSendZaloReminders,
+    canManagePaymentAccount: detail.canManagePaymentAccount, paymentReady: summary.paymentReady,
+    settledCount: summary.settledCount, totalMembers: members.length, progressPercent: Math.round((summary.settledCount / Math.max(1, members.length)) * 100), members, invoices,
   };
 }
 
@@ -245,7 +164,8 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   const [bootError, setBootError] = useState<string | null>(null);
   const [activityTab, setActivityTab] = useState<ActivityTab>('invoices');
   const [groupsTab, setGroupsTab] = useState<GroupsTab>('groups');
-  const [userName, setUserName] = useState('Minh Trí');
+  const [user, setUser] = useState<ApiPerson | null>(null);
+  const userName = user?.name || user?.displayName || 'Minh Trí';
   const [activities, setActivities] = useState<Activity[]>(INITIAL_ACTIVITIES);
   const [selectedActivityId, setSelectedActivityId] = useState<string>(routeNavigation.selectedActivityId || 'dalat');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>(routeNavigation.selectedInvoiceId || 'inv-2');
@@ -336,6 +256,8 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
 
     setIsRestoringSession(true);
     try {
+      const { person } = await paymatesApi.me();
+      setUser(person);
       const loadedActivities = await loadWorkspace();
       const selectedActivity = snapshot.selectedActivityId && loadedActivities.some((item) => item.id === snapshot.selectedActivityId)
         ? snapshot.selectedActivityId
@@ -429,45 +351,43 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     setScreen('invoice-detail');
   };
 
-  const handleCreateActivity = async (newActivity: Activity): Promise<boolean> => {
-    try {
-      const personIds: string[] = [];
-      const personIdByUiId = new Map<string, string>();
-      const personIdByName = new Map<string, string>();
-      for (const member of newActivity.members) {
-        const existing = savedIdentities.find((person) => person.name === member.name);
-        if (existing) personIds.push(existing.id);
-        else {
-          const created = await paymatesApi.createPerson({ displayName: member.name, phone: member.phone });
-          personIds.push(created.id);
-          setSavedIdentities((prev) => [mapPerson(created), ...prev]);
-          personIdByName.set(member.name.toLowerCase(), created.id);
-        }
-        const resolvedId = existing?.id || personIdByName.get(member.name.toLowerCase()) || personIds[personIds.length - 1];
-        personIdByUiId.set(member.id, resolvedId);
-        personIdByName.set(member.name.toLowerCase(), resolvedId);
+  const handleCreateActivity = async (newActivity: Activity, options: { groupId?: string; startsAt?: string }) => {
+    const organizer = user ?? (await paymatesApi.me()).person;
+    const personIdByUiId = new Map<string, string>();
+    const personIdByName = new Map(savedIdentities.map((person) => [person.name.trim().toLowerCase(), person.id]));
+    personIdByName.set((organizer.name || organizer.displayName).trim().toLowerCase(), organizer.id);
+    for (const member of newActivity.members) {
+      const name = member.name.trim().toLowerCase();
+      let personId = member.role === 'organizer' ? organizer.id : personIdByName.get(name);
+      if (!personId) {
+        const created = await paymatesApi.createPerson({ displayName: member.name, phone: member.phone });
+        personId = created.id;
+        setSavedIdentities((prev) => [mapPerson(created), ...prev]);
       }
-      const receipts = newActivity.invoices.map((invoice) => ({
-        code: invoice.code,
-        title: invoice.title,
-        merchantName: invoice.merchantName,
-        amount: invoice.amount,
-        payerId: personIdByUiId.get(invoice.payerId) || personIdByName.get(invoice.payerName.toLowerCase()) || personIds[0],
-        status: invoice.status === 'clarification' ? 'CLARIFICATION' : 'APPROVED',
-        participantIds: invoice.participantIds.map((id) => personIdByUiId.get(id)).filter(Boolean),
-        items: invoice.items.map((item) => ({ name: item.name, amount: item.amount, participantIds: item.participantIds.map((id) => personIdByUiId.get(id)).filter(Boolean) })),
-      }));
-      const created = await paymatesApi.createActivity({ title: newActivity.title, description: newActivity.groupName, personIds, receipts, clientRequestId: crypto.randomUUID() });
-      const [detail, summary] = await Promise.all([paymatesApi.activity(created.id), paymatesApi.summary(created.id)]);
-      const persisted = mapActivity(detail, summary);
-      setActivities((prev) => [persisted, ...prev]);
-      setSelectedActivityId(persisted.id);
-      setScreen('overview');
-      return true;
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Không tạo được hoạt động.', 'error', 'error');
-      return false;
+      personIdByUiId.set(member.id, personId);
+      personIdByName.set(name, personId);
     }
+    const resolveParticipantIds = (ids: string[]) => [...new Set(ids.flatMap((id) => {
+      const personId = personIdByUiId.get(id);
+      return personId ? [personId] : [];
+    }))];
+    const receipts = newActivity.invoices.map((invoice) => ({
+      code: invoice.code,
+      title: invoice.title,
+      merchantName: invoice.merchantName,
+      amount: invoice.amount,
+      payerId: personIdByUiId.get(invoice.payerId) ?? personIdByName.get(invoice.payerName.trim().toLowerCase()) ?? organizer.id,
+      status: invoice.status === 'clarification' ? 'CLARIFICATION' : 'APPROVED',
+      participantIds: resolveParticipantIds(invoice.participantIds),
+      items: invoice.items.map((item) => ({ name: item.name, amount: item.amount, participantIds: resolveParticipantIds(item.participantIds) })),
+    }));
+    const personIds = [...new Set(personIdByUiId.values())].filter((id) => id !== organizer.id);
+    const created = await paymatesApi.createActivity({ title: newActivity.title, description: newActivity.groupName, ...options, personIds, receipts, clientRequestId: crypto.randomUUID() });
+    const [detail, summary] = await Promise.all([paymatesApi.activity(created.id), paymatesApi.summary(created.id)]);
+    const persisted = mapActivity(detail, summary);
+    setActivities((prev) => [persisted, ...prev]);
+    setSelectedActivityId(persisted.id);
+    setScreen('overview');
   };
 
   const handleSaveInvoice = async (newInvoice: Invoice, isDraft = false) => {
@@ -516,7 +436,8 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   const handleResolveClarification = async (
     activityId: string,
     invoiceId: string,
-    chosenIds: string[]
+    chosenIds: string[],
+    splitMode: 'items' | 'equal'
   ) => {
     const activity = activities.find((item) => item.id === activityId);
     const invoice = activity?.invoices.find((item) => item.id === invoiceId);
@@ -524,38 +445,17 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     const validChosenIds = activity.members.map((member) => member.id).filter((id) => chosenIds.includes(id));
     if (validChosenIds.length === 0) return;
     try {
-      await paymatesApi.updateReceipt(invoiceId, { status: 'APPROVED', participantIds: validChosenIds, items: invoice.items.map((item) => ({ name: item.name, amount: item.amount, participantIds: validChosenIds })) });
+      const split = splitMode === 'equal' ? {
+        participantIds: validChosenIds,
+        items: invoice.items.map((item) => ({ name: item.name, amount: item.amount, participantIds: validChosenIds })),
+      } : {};
+      await paymatesApi.updateReceipt(invoiceId, { ...split, status: 'APPROVED' });
       const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
       setActivities((prev) => prev.map((item) => item.id === activityId ? mapActivity(detail, summary) : item));
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không lưu được phương án phân bổ.', 'error', 'error');
       return;
     }
-    setActivities((prev) =>
-      prev.map((act) => {
-        if (act.id !== activityId) return act;
-        const chosenIds = validChosenIds;
-        const nextInvoices = act.invoices.map((inv) => {
-          if (inv.id !== invoiceId) return inv;
-          const perPerson = Math.round(inv.amount / Math.max(1, chosenIds.length));
-          return {
-            ...inv,
-            status: 'approved' as const,
-            participantIds: validChosenIds,
-            perPersonNote: `${perPerson.toLocaleString('vi-VN')} ₫ / người (${chosenIds.length} người)`,
-            items: inv.items.map((it) => ({ ...it, participantIds: validChosenIds })),
-          };
-        });
-        return recalculateActivityMetrics({
-          ...act,
-          aiNoticeTitle: 'Đã khóa phương án phân bổ',
-          aiNoticeDesc: validChosenIds.length > 0
-            ? 'Đã áp dụng chia đều toàn đoàn cho hóa đơn làm rõ.'
-            : 'Đã áp dụng tách riêng 3 người tham gia cho hóa đơn làm rõ.',
-          invoices: nextInvoices,
-        });
-      })
-    );
     notify('Đã áp dụng phương án AI & khóa số liệu đối soát!', 'check_circle', 'success');
   };
 
@@ -580,33 +480,6 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Không lưu được người chịu món.', 'error', 'error');
     }
-    return;
-    /* Local calculation retained below for reference only. */
-    setActivities((prev) =>
-      prev.map((act) => {
-        if (act.id !== activityId) return act;
-        const nextInvoices = act.invoices.map((inv) => {
-          if (inv.id !== invoiceId) return inv;
-          const nextItems = inv.items.map((it) => {
-            if (it.id !== itemId) return it;
-            const exists = it.participantIds.includes(memberId);
-            if (exists && it.participantIds.length === 1) {
-              notify('Mỗi món phải có ít nhất 1 người chịu chi phí.', 'warning', 'error');
-              return it;
-            }
-            const nextIds = exists
-              ? it.participantIds.filter((id) => id !== memberId)
-              : [...it.participantIds, memberId];
-            return { ...it, participantIds: nextIds };
-          });
-          const allParticipants = Array.from(
-            new Set(nextItems.flatMap((it) => it.participantIds))
-          );
-          return { ...inv, items: nextItems, participantIds: allParticipants };
-        });
-        return recalculateActivityMetrics({ ...act, invoices: nextInvoices });
-      })
-    );
   };
 
   const handleOpenOcrFromGroup = async (group: SavedGroup) => {
@@ -771,7 +644,8 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       const activityId = String(payload.activityId || selectedActivityId || '');
       const memberId = String(payload.memberId || payload.debtorId || '');
       if (!activityId || !memberId) throw new Error('Thiếu activityId hoặc memberId để gửi nhắc thanh toán.');
-      await handleSendZaloReminder(activityId, memberId, String(payload.text || 'Bạn vui lòng hoàn tất thanh toán trên PayMates nhé.'));
+      await paymatesApi.sendZaloReminder({ activityId, memberId, text: String(payload.text || 'Bạn vui lòng hoàn tất thanh toán trên PayMates nhé.') });
+      notify('Đã gửi nhắc thanh toán qua Zalo.', 'send', 'success');
     } else {
       throw new Error(`AI chưa được cấp quyền thực hiện thao tác: ${action}.`);
     }
@@ -853,7 +727,7 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
                 : await paymatesApi.login(credentials);
                window.localStorage.setItem('paymates_access_token', session.accessToken);
                window.localStorage.setItem('paymates_refresh_token', session.refreshToken);
-              setUserName(session.person.name || name);
+              setUser(session.person);
               await loadWorkspace();
               setScreen('overview');
             } catch (error) {
@@ -1019,22 +893,15 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       )}
 
       {/* Global AI Create Activity Modal */}
-      <AiCreateActivityModal
-        isOpen={aiCreateOpen}
+      {aiCreateOpen && <AiCreateActivityModal
         onClose={() => setAiCreateOpen(false)}
         initialPrompt={aiCreatePrompt}
         userName={userName}
         savedGroups={savedGroups}
         savedIdentities={savedIdentities}
         onCreateActivity={handleCreateActivity}
-        onCreateGroupClick={() => setScreen('groups')}
-        onOpenOcrWithImage={currentActivity ? (file) => {
-          setOcrTargetActivityId(currentActivity.id);
-          setOcrInitialFile(file);
-          setOcrOpen(true);
-        } : undefined}
         onNotify={notify}
-      />
+      />}
 
       {/* Global OCR Add Invoice Modal */}
       {targetActivity && <OcrAddInvoiceModal
