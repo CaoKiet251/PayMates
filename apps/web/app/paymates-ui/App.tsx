@@ -116,10 +116,10 @@ function mapGroup(group: ApiGroup): SavedGroup {
 function mapActivity(detail: ApiActivityDetail, summary?: ApiSummary): Activity {
   const summaryMembers = new Map((summary?.members || []).map((member) => [member.id, member]));
   const detailMembers = Array.isArray(detail.members) ? detail.members : [];
-  const members = detailMembers.map((member) => {
+  const members = detailMembers.map<MemberSettlement>((member) => {
     const totals = summaryMembers.get(member.id);
     const paidStatus = (totals?.paidStatus || (member.role === 'organizer' ? 'organizer' : 'unpaid')) as MemberSettlement['paidStatus'];
-    return { id: member.id, name: member.name, initials: member.initials, phone: member.phone || '', role: member.role as 'organizer' | 'member', advancePaid: totals?.advancePaid || 0, shouldPay: totals?.shouldPay || 0, netBalance: totals?.netBalance || 0, paidStatus };
+    return { id: member.id, name: member.name, initials: member.initials, phone: member.phone || '', role: member.role as 'organizer' | 'member', advancePaid: totals?.advancePaid || 0, shouldPay: totals?.shouldPay || 0, netBalance: totals?.netBalance || 0, amountDue: totals?.amountDue, paidStatus };
   });
   if (members.length === 0 && detail.organizer?.id) {
     members.push({
@@ -140,12 +140,13 @@ function mapActivity(detail: ApiActivityDetail, summary?: ApiSummary): Activity 
     items: invoice.items.map((item) => ({ id: item.id, name: item.name, amount: item.amount, participantIds: item.participantIds, icon: 'restaurant' })),
   }));
   const organizer = members.find((member) => member.role === 'organizer') || members[0];
-  const needToRecover = members.filter((member) => member.netBalance < 0 && member.paidStatus === 'unpaid').reduce((sum, member) => sum + Math.abs(member.netBalance), 0);
-  const collectedAmount = members.filter((member) => member.netBalance < 0 && member.paidStatus !== 'unpaid').reduce((sum, member) => sum + Math.abs(member.netBalance), 0);
+  const needToRecover = members.reduce((sum, member) => sum + (member.amountDue ?? 0), 0);
+  const collectedAmount = members.reduce((sum, member) => sum + Math.max(0, -member.netBalance - (member.amountDue ?? 0)), 0);
   return {
     id: detail.id, title: detail.title, groupName: detail.description || 'Hoạt động PayMates', dateRange: detail.startsAt ? new Date(detail.startsAt).toLocaleDateString('vi-VN') : 'Chưa đặt ngày',
     organizerName: detail.organizer.name, organizerPhone: detail.organizer.phone || '', bankName: detail.bankName || '', bankAccount: detail.bankAccount || '', bankHolder: detail.bankHolder || '', shareSlug: `/p/${detail.id}`,
-    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary?.totalCost ?? detail.totalCost, advancePaid: organizer?.advancePaid || 0, needToRecover, collectedAmount,
+    status: detail.status as ActivityStatus, icon: 'receipt_long', totalCost: summary?.totalCost ?? detail.totalCost, advancePaid: organizer?.advancePaid || 0, needToRecover, collectedAmount, canSendZaloReminders: detail.canSendZaloReminders,
+    canManagePaymentAccount: detail.canManagePaymentAccount, paymentReady: summary?.paymentReady,
     settledCount: summary?.settledCount || members.filter((member) => member.paidStatus !== 'unpaid').length, totalMembers: members.length, progressPercent: Math.round(((summary?.settledCount || 0) / Math.max(1, members.length)) * 100), members, invoices,
   };
 }
@@ -409,13 +410,18 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
     setScreen('activity-detail');
   };
 
-  const handleOpenPublicView = (activityId: string) => {
+  const handleOpenPublicView = async (activityId: string) => {
     const activity = activities.find((item) => item.id === activityId);
-    if (activity) {
+    if (!activity) return;
+    try {
+      const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
+      setActivities((previous) => previous.map((item) => item.id === activityId ? mapActivity(detail, summary) : item));
       window.history.pushState({}, '', activity.shareSlug);
+      setSelectedActivityId(activityId);
+      setScreen('public-view');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Không tải được bảng quyết toán.', 'error', 'error');
     }
-    setSelectedActivityId(activityId);
-    setScreen('public-view');
   };
 
   const handleOpenInvoiceDetail = (invoiceId: string) => {
@@ -496,54 +502,14 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
   };
 
   const handleMarkMemberPaid = async (activityId: string, memberId: string) => {
-    const activity = activities.find((item) => item.id === activityId);
-    const member = activity?.members.find((item) => item.id === memberId);
-    if (member && member.netBalance < 0) {
-      try {
-        const summary = await paymatesApi.summary(activityId);
-        const settlement = summary.settlements.find((item) => item.debtorId === memberId && item.status !== 'PAID');
-        if (settlement) await paymatesApi.repay(settlement.id);
-      } catch (error) {
-        notify(error instanceof Error ? error.message : 'Không cập nhật được trạng thái thanh toán.', 'error', 'error');
-        return;
-      }
-    }
-    setActivities((prev) =>
-      prev.map((act) => {
-        if (act.id !== activityId) return act;
-        const member = act.members.find((m) => m.id === memberId);
-        const amountRecovered = member ? Math.abs(member.netBalance) : 0;
-        const nextMembers = act.members.map((m) =>
-          m.id === memberId ? { ...m, paidStatus: 'paid' as const, paidDate: 'Hôm nay' } : m
-        );
-        const nextNeed = Math.max(0, act.needToRecover - amountRecovered);
-        const nextCollected = act.collectedAmount + amountRecovered;
-        const nextSettled = Math.min(act.totalMembers, act.settledCount + 1);
-        const nextProgress = Math.round((nextSettled / Math.max(1, act.totalMembers)) * 100);
-        if (member) {
-          notify(`Đã xác nhận ${member.name} hoàn tất chuyển khoản!`, 'verified', 'success');
-        }
-        return {
-          ...act,
-          members: nextMembers,
-          needToRecover: nextNeed,
-          collectedAmount: nextCollected,
-          settledCount: nextSettled,
-          progressPercent: nextProgress,
-          status: nextNeed === 0 ? 'completed' : act.status,
-        };
-      })
-    );
-  };
-
-  const handleSendZaloReminder = async (activityId: string, memberId: string, text: string) => {
     try {
-      await paymatesApi.sendZaloReminder({ activityId, memberId, text });
-      notify('Đã gửi lời nhắc thanh toán qua Zalo.', 'chat', 'success');
-      return true;
+      await paymatesApi.markMemberPaid(activityId, memberId);
+      const [detail, summary] = await Promise.all([paymatesApi.activity(activityId), paymatesApi.summary(activityId)]);
+      const updated = mapActivity(detail, summary);
+      setActivities((previous) => previous.map((item) => item.id === activityId ? updated : item));
+      notify('Đã ghi nhận thanh toán.', 'verified', 'success');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Không gửi được lời nhắc qua Zalo.', 'error', 'error');
-      return false;
+      notify(error instanceof Error ? error.message : 'Không cập nhật được trạng thái thanh toán.', 'error', 'error');
     }
   };
 
@@ -688,9 +654,9 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
       dateRange: 'Hôm nay',
       organizerName: members[0]?.name || userName,
       organizerPhone: '0903 123 456',
-      bankName: 'Techcombank',
-      bankAccount: '19036888209888',
-      bankHolder: 'NGUYEN MINH TRI',
+      bankName: '',
+      bankAccount: '',
+      bankHolder: '',
       shareSlug: `/p/${group.id}-${Math.floor(100 + Math.random() * 900)}`,
       status: 'active',
       icon: 'receipt_long',
@@ -950,7 +916,11 @@ export default function App({ publicActivityId }: PaymatesAppProps = {}) {
             setVietQr({ isOpen: true, amountText, payerText, memo })
           }
           onMarkMemberPaid={handleMarkMemberPaid}
-          onSendZaloReminder={handleSendZaloReminder}
+          onSavePaymentAccount={async (account) => {
+            await paymatesApi.updateActivity(currentActivity.id, account);
+            setActivities((previous) => previous.map((item) => item.id === currentActivity.id ? { ...item, ...account } : item));
+            notify('Đã lưu tài khoản nhận chuyển khoản.', 'check_circle', 'success');
+          }}
           onResolveClarification={handleResolveClarification}
           onUpdateActivityTitle={async (actId, title) => {
             try {
