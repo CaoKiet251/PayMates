@@ -3,7 +3,7 @@ import {
   App, ArnFormat, CfnOutput, CfnParameter, CustomResource, Duration, RemovalPolicy, SecretValue,
   Stack, aws_amplify as amplify, aws_apigateway as apigateway, aws_ec2 as ec2,
   aws_ecr_assets as ecr, aws_iam as iam, aws_lambda as lambda, aws_logs as logs,
-  aws_events as events, aws_events_targets as targets, aws_lambda_event_sources as eventSources, aws_sqs as sqs,
+  aws_lambda_event_sources as eventSources, aws_sqs as sqs,
   aws_rds as rds, aws_s3 as s3, aws_secretsmanager as secretsmanager, custom_resources as cr
 } from "aws-cdk-lib";
 
@@ -242,15 +242,11 @@ integrationsSecret.grantRead(jobsFn);
 integrationFn.grantInvoke(jobsFn);
 documents.grantReadWrite(jobsFn, "receipts/*");
 documents.grantReadWrite(jobsFn, "payment-qr/*");
-reminderQueue.grantSendMessages(jobsFn);
 jobsFn.addEventSource(new eventSources.SqsEventSource(reminderQueue, {
   batchSize: 1, maxConcurrency: 2, reportBatchItemFailures: true,
 }));
 jobsFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint);
-new events.Rule(stack, "PayMatesMaintenance", {
-  schedule: events.Schedule.rate(Duration.minutes(15)),
-  targets: [new targets.LambdaFunction(jobsFn, { event: events.RuleTargetInput.fromObject({ task: "maintenance" }) })],
-});
+apiFn.node.addDependency(jobsFn);
 
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {
   handler: apiFn,

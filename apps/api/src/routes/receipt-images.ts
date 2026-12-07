@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { SendMessageCommand } from "@aws-sdk/client-sqs";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Prisma } from "../generated/client.js";
 import { documentsBucket as bucket, documentsClient as client, documentsSigner as signer, storageTimeout } from "../lib/document-storage.js";
+import { jobsQueue, jobsQueueUrl, receiptImageCleanupJob } from "../lib/jobs-queue.js";
 import { prisma } from "../lib/prisma.js";
 import { activityAccess, getActor, isActivityClosed, notFound, unauthorized } from "./shared.js";
 
@@ -64,7 +66,12 @@ receiptImageRoutes.post("/activities/:activityId/receipt-images", async (c) => {
       }
       return true;
     }, { timeout: 8000 });
-    return result ? c.json({ uploadId: id.data }, 201) : c.json({ message: "Ảnh không khớp yêu cầu tải lên hoặc đã hết hạn." }, 409);
+    if (!result) return c.json({ message: "Ảnh không khớp yêu cầu tải lên hoặc đã hết hạn." }, 409);
+    if (jobsQueueUrl) {
+      await jobsQueue.send(new SendMessageCommand({ QueueUrl: jobsQueueUrl, MessageBody: receiptImageCleanupJob }),
+        { abortSignal: AbortSignal.timeout(1500) }).catch((error) => console.warn("receipt_image_cleanup_queue", error));
+    }
+    return c.json({ uploadId: id.data }, 201);
   } catch {
     return c.json({ message: "Chưa lưu được ảnh. Hãy thử lại." }, 503);
   }
@@ -91,8 +98,9 @@ receiptImageRoutes.get("/activities/:activityId/receipts/:receiptId/image", asyn
 
 export async function cleanReceiptImages() {
   if (!bucket) return;
+  // Bound each sweep so it fits within the worker's two-minute timeout.
   const rows = await prisma.receiptImage.findMany({
-    where: { receiptId: null, expiresAt: { lt: new Date() } }, take: 50, orderBy: { expiresAt: "asc" },
+    where: { receiptId: null, expiresAt: { lt: new Date() } }, take: 4, orderBy: { expiresAt: "asc" },
   });
   for (const { id } of rows) {
     await prisma.$transaction(async (tx) => {

@@ -45,16 +45,21 @@ export async function handler(event: LambdaEvent, context: LambdaContext) {
   return (await ready)(event, context);
 }
 
-export async function jobsHandler(event: { task?: "maintenance"; Records?: Array<{ body: string; messageId: string }> }) {
-  await ensureEnvironment();
-  const { deliverPersonalReminder, requeuePersonalReminders } = await import("./routes/zalo-personal-reminders.js");
-  if (event.task === "maintenance") {
-    const { cleanReceiptImages } = await import("./routes/receipt-images.js");
-    await Promise.all([cleanReceiptImages(), requeuePersonalReminders()]);
-    return;
-  }
+export async function jobsHandler(event: { Records?: Array<{ body: string; messageId: string }> }) {
   const records = event.Records ?? [];
-  const results = await Promise.allSettled(records.map(({ body }) => deliverPersonalReminder(z.uuid().parse(body))));
+  if (!records.length) return { batchItemFailures: [] };
+  await ensureEnvironment();
+  const { receiptImageCleanupJob } = await import("./lib/jobs-queue.js");
+  const reminderJob = z.union([z.tuple([z.uuid()]), z.tuple([z.uuid(), z.uuid()])]);
+  const results = await Promise.allSettled(records.map(async ({ body }) => {
+    if (body === receiptImageCleanupJob) {
+      const { cleanReceiptImages } = await import("./routes/receipt-images.js");
+      return cleanReceiptImages();
+    }
+    const { deliverPersonalReminder } = await import("./routes/zalo-personal-reminders.js");
+    const [id, activityId] = reminderJob.parse(body.split(":"));
+    return deliverPersonalReminder(id, activityId);
+  }));
   return { batchItemFailures: results.flatMap((result, index) =>
     result.status === "rejected" ? [{ itemIdentifier: records[index]!.messageId }] : []) };
 }

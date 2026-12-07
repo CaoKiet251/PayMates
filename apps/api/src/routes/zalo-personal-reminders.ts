@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { SQSClient, SendMessageBatchCommand } from "@aws-sdk/client-sqs";
+import { SendMessageBatchCommand } from "@aws-sdk/client-sqs";
 import { Hono } from "hono";
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { Prisma } from "../generated/client.js";
 import { sendZaloMessage, sendZaloPhoto, ZaloBotError } from "../integrations/zalo.js";
+import { jobsQueue, jobsQueueUrl } from "../lib/jobs-queue.js";
 import { memberPaymentQr, storePaymentQr } from "../lib/payment-qr.js";
 import { prisma } from "../lib/prisma.js";
 import { activitySummary, settlementNotReady } from "./settlements.js";
@@ -23,8 +24,6 @@ const deliverySchema = z.object({
 });
 const batchSchema = z.object({ previewHash: z.string(), selectionHash: z.string(), deliveries: z.array(z.uuid()) });
 type Delivery = z.infer<typeof deliverySchema>;
-const queueUrl = process.env.PAYMATES_PERSONAL_REMINDER_QUEUE;
-const queue = new SQSClient({ endpoint: process.env.PAYMATES_QUEUE_ENDPOINT, region: process.env.AWS_REGION || "ap-southeast-1" });
 const vnd = new Intl.NumberFormat("vi-VN");
 export const zaloPersonalReminderRoutes = new Hono();
 const path = "/activities/:activityId/personal-reminders";
@@ -63,9 +62,9 @@ async function preview(activityId: string, actorId: string, input: z.infer<typeo
   return { recipients, previewHash: hashToken(JSON.stringify(recipients)) };
 }
 
-async function deliveryRows(ids: string[]) {
+async function deliveryRows(ids: string[], db: Prisma.TransactionClient = prisma) {
   if (!ids.length) return [];
-  const events = await prisma.activityEvent.findMany({ where: { id: { in: ids }, type: deliveryType } });
+  const events = await db.activityEvent.findMany({ where: { id: { in: ids }, type: deliveryType } });
   const byId = new Map(events.map(({ id, payload }) => [id, deliverySchema.parse(payload)]));
   return ids.flatMap((id) => {
     const row = byId.get(id);
@@ -80,18 +79,20 @@ async function view(ids: string[]) {
       : { memberId, name, status, message });
 }
 
-async function enqueue(ids: string[]) {
-  const queued = (await deliveryRows(ids)).filter(({ status }) => status === "queued").map(({ id }) => id);
-  if (!queueUrl) {
-    // Local development processes the durable events with the same worker.
-    for (const id of queued) await deliverPersonalReminder(id);
-    return;
-  }
-  for (let index = 0; index < queued.length; index += 10) {
-    const result = await queue.send(new SendMessageBatchCommand({
-      QueueUrl: queueUrl, Entries: queued.slice(index, index + 10).map((id) => ({ Id: id, MessageBody: id })),
-    }));
-    if (result.Failed?.length) throw new Error("Some Zalo reminder jobs were not queued");
+class ReminderQueueError extends Error {}
+
+async function enqueue(activityId: string, ids: string[]) {
+  if (!jobsQueueUrl || !ids.length) return;
+  const abortSignal = AbortSignal.timeout(4000);
+  try {
+    for (let index = 0; index < ids.length; index += 10) {
+      const result = await jobsQueue.send(new SendMessageBatchCommand({
+        QueueUrl: jobsQueueUrl, Entries: ids.slice(index, index + 10).map((id) => ({ Id: id, MessageBody: `${id}:${activityId}` })),
+      }), { abortSignal });
+      if (result.Failed?.length) throw new Error("Some Zalo reminder jobs were not queued");
+    }
+  } catch (cause) {
+    throw new ReminderQueueError("Could not queue Zalo reminders", { cause });
   }
 }
 
@@ -122,9 +123,13 @@ zaloPersonalReminderRoutes.post(path, async (c) => {
     const existing = await tx.activityEvent.findUnique({ where: { id: input.requestId } });
     if (existing) {
       const batch = batchSchema.safeParse(existing.payload);
-      return existing.type === batchType && existing.activityId === activity.data && existing.actorId === actor.id &&
-        batch.success && batch.data.previewHash === input.previewHash && batch.data.selectionHash === selectionHash(input)
-        ? batch.data.deliveries : "stale" as const;
+      if (existing.type !== batchType || existing.activityId !== activity.data || existing.actorId !== actor.id ||
+          !batch.success || batch.data.previewHash !== input.previewHash || batch.data.selectionHash !== selectionHash(input)) return "stale" as const;
+      if (jobsQueueUrl) {
+        const queued = (await deliveryRows(batch.data.deliveries, tx)).filter(({ status }) => status === "queued");
+        await enqueue(activity.data, queued.map(({ id }) => id));
+      }
+      return batch.data.deliveries;
     }
     const current = await preview(activity.data, actor.id, input, tx);
     if (typeof current === "string") return current;
@@ -140,9 +145,12 @@ zaloPersonalReminderRoutes.post(path, async (c) => {
       payload: { previewHash: input.previewHash, selectionHash: selectionHash(input), deliveries },
     } });
     await tx.activityEvent.createMany({ data: rows });
+    // Workers wait on the activity lock until the batch commits or rolls back.
+    await enqueue(activity.data, deliveries);
     return deliveries;
-  }).catch((error: unknown) => {
+  }, { timeout: 10_000 }).catch((error: unknown) => {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "stale" as const;
+    if (error instanceof ReminderQueueError) return "queue-unavailable" as const;
     throw error;
   });
   if (result === "not-found") return notFound(c);
@@ -151,10 +159,14 @@ zaloPersonalReminderRoutes.post(path, async (c) => {
   if (result === "qr-invalid") return c.json({ message: "Kiểm tra số tiền và độ dài lời nhắc để gửi VietQR." }, 422);
   if (result === "stale") return c.json({ code: "REMINDER_CHANGED", message: "Danh sách hoặc số tiền đã thay đổi. Hãy duyệt lại." }, 409);
   if (result === "empty") return c.json({ message: "Chưa có người nhận đủ điều kiện." }, 422);
-  try {
-    await enqueue(result);
-  } catch {
-    return c.json({ message: "Một số lượt nhắc đang chờ đưa vào hàng đợi. Hãy kiểm tra lại cùng yêu cầu." }, 503);
+  if (result === "queue-unavailable") return c.json({ message: "Hàng đợi lời nhắc đang gián đoạn. Hãy thử lại cùng yêu cầu." }, 503);
+  if (!jobsQueueUrl) {
+    try {
+      const queued = (await deliveryRows(result)).filter(({ status }) => status === "queued");
+      for (const { id } of queued) await deliverPersonalReminder(id, activity.data);
+    } catch {
+      return c.json({ message: "Chưa xử lý được lời nhắc. Hãy thử lại cùng yêu cầu." }, 503);
+    }
   }
   return c.json({ deliveries: await view(result) }, 202);
 });
@@ -174,13 +186,17 @@ zaloPersonalReminderRoutes.get(path + "/:requestId", async (c) => {
   return c.json({ deliveries: await view(batch.data.deliveries) });
 });
 
-export async function deliverPersonalReminder(id: string) {
-  const row = await prisma.activityEvent.findFirst({ where: { id, type: deliveryType } });
-  if (!row) return;
+export async function deliverPersonalReminder(id: string, activityId?: string) {
+  // Messages already in SQS before this release contain only the delivery ID.
+  const targetActivityId = activityId ?? (await prisma.activityEvent.findFirst({ where: { id, type: deliveryType },
+    select: { activityId: true } }))?.activityId;
+  if (!targetActivityId) return;
   const target = await prisma.$transaction(async (tx) => {
-    if ((await lockActivity(tx, row.activityId))?.organizerPersonId !== row.actorId) return null;
-    const event = await tx.activityEvent.findUniqueOrThrow({ where: { id } });
-    const delivery = deliverySchema.parse(event.payload);
+    const activity = await lockActivity(tx, targetActivityId);
+    if (!activity) return null;
+    const row = await tx.activityEvent.findFirst({ where: { id, activityId: targetActivityId, type: deliveryType } });
+    if (!row || activity.organizerPersonId !== row.actorId) return null;
+    const delivery = deliverySchema.parse(row.payload);
     if (delivery.status !== "queued") return null;
     const summary = await activitySummary(row.activityId, row.actorId, tx);
     const member = summary?.members.find((item) => item.id === delivery.memberId && item.status === "active");
@@ -200,7 +216,7 @@ export async function deliverPersonalReminder(id: string) {
     const sending = { ...delivery, status: "sending" as const, startedAt: Date.now() };
     await tx.activityEvent.update({ where: { id }, data: { payload: sending } });
     return { chatId: person.zaloChatId, delivery: sending, payment };
-  });
+  }, { timeout: 15_000 });
   if (!target) return;
   const result: Delivery = { ...target.delivery, status: "unconfirmed", message: unknownDelivery };
   try {
@@ -223,13 +239,4 @@ export async function deliverPersonalReminder(id: string) {
   }
   await prisma.activityEvent.update({ where: { id }, data: { payload: result } });
   console.info("zalo_personal_reminder", { id, status: result.status });
-}
-
-export async function requeuePersonalReminders() {
-  if (!queueUrl) return;
-  const events = await prisma.activityEvent.findMany({
-    where: { type: deliveryType, payload: { path: ["status"], equals: "queued" } },
-    orderBy: { createdAt: "asc" }, take: 50, select: { id: true },
-  });
-  await enqueue(events.map(({ id }) => id));
 }
