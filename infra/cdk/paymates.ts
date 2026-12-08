@@ -52,7 +52,7 @@ const vpcIpv6 = new ec2.CfnVPCCidrBlock(stack, "VpcIpv6", {
 const ipv6Gateway = new ec2.CfnEgressOnlyInternetGateway(stack, "Ipv6Outbound", { vpcId: vpc.vpcId });
 const appSubnets = vpc.selectSubnets(applicationSubnets).subnets;
 const appIpv6Cidrs = Fn.cidr(Fn.select(0, vpc.vpcIpv6CidrBlocks), appSubnets.length, "64");
-const ipv6Routes = appSubnets.map((subnet, index) => {
+appSubnets.forEach((subnet, index) => {
   // Associate IPv6 with the existing subnet so its IPv4 network stays in place.
   const cidr = new ec2.CfnSubnetCidrBlock(stack, `ApplicationIpv6${index + 1}`, {
     subnetId: subnet.subnetId, ipv6CidrBlock: Fn.select(index, appIpv6Cidrs),
@@ -64,10 +64,9 @@ const ipv6Routes = appSubnets.map((subnet, index) => {
     egressOnlyInternetGatewayId: ipv6Gateway.ref,
   });
   route.addResourceDependency(cidr);
-  return route;
 });
 
-const documentsEndpoint = vpc.addGatewayEndpoint("DocumentsS3Endpoint", { service: ec2.GatewayVpcEndpointAwsService.S3, subnets: [applicationSubnets] });
+vpc.addGatewayEndpoint("DocumentsS3Endpoint", { service: ec2.GatewayVpcEndpointAwsService.S3, subnets: [applicationSubnets] });
 functionSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS to S3 through the IPv4 gateway endpoint");
 
 const databaseName = "paymates";
@@ -158,56 +157,22 @@ const image = new ecr.DockerImageAsset(stack, "LambdaImage", {
 });
 const lambdaEnvironment = {
   NODE_ENV: "production",
-  PAYMATES_AWS_DUALSTACK: "true",
   DATABASE_NAME: databaseName,
-  DATABASE_HOST: database.clusterEndpoint.hostname,
-  DATABASE_PORT: database.clusterEndpoint.port.toString(),
-  DATABASE_SECRET_ARN: databaseSecret.secretArn
-};
-const lambdaNetwork = {
-  vpc,
-  vpcSubnets: applicationSubnets,
-  ipv6AllowedForDualStack: true,
-  securityGroups: [functionSg],
-  architecture: lambda.Architecture.ARM_64
-};
-
-const dataApiEnvironment = {
   DATABASE_RESOURCE_ARN: database.clusterArn,
   DATABASE_SECRET_ARN: database.secret!.secretArn,
 };
-const shadow = new lambda.DockerImageFunction(stack, "DataApiShadow", {
-  ...lambdaNetwork,
-  code: lambda.DockerImageCode.fromEcr(image.repository, { tagOrDigest: image.imageTag }),
-  environment: {
-    NODE_ENV: "production",
-    PAYMATES_AWS_DUALSTACK: "true",
-    DATABASE_NAME: "paymates_data_api_shadow",
-    ...dataApiEnvironment,
-  },
-  memorySize: 1024,
-  timeout: Duration.seconds(29),
-  reservedConcurrentExecutions: 2,
-  logGroup: new logs.LogGroup(stack, "DataApiShadowLogs", { retention: logs.RetentionDays.ONE_WEEK }),
-});
-database.grantDataApiAccess(shadow);
-shadow.node.addDependency(...ipv6Routes);
 
 const migrateFn = new lambda.DockerImageFunction(stack, "Migrate", {
-  ...lambdaNetwork,
+  architecture: lambda.Architecture.ARM_64,
   code: lambda.DockerImageCode.fromEcr(image.repository, {
     tagOrDigest: image.imageTag,
     cmd: ["apps/api/dist/migrate.handler"]
   }),
-  environment: {
-    ...lambdaEnvironment,
-    PRISMA_SCHEMA_ENGINE_BINARY: "/var/task/node_modules/@prisma/engines/schema-engine-linux-arm64-openssl-3.0.x"
-  },
+  environment: lambdaEnvironment,
   memorySize: 1024,
   timeout: Duration.minutes(5),
   logGroup: new logs.LogGroup(stack, "MigrationLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
-migrateFn.node.addDependency(...ipv6Routes);
 const provider = new cr.Provider(stack, "MigrationProvider", {
   onEventHandler: migrateFn,
   logGroup: new logs.LogGroup(stack, "MigrationProviderLogs", { retention: logs.RetentionDays.ONE_MONTH })
@@ -215,12 +180,12 @@ const provider = new cr.Provider(stack, "MigrationProvider", {
 const migration = new CustomResource(stack, "RunMigrations", {
   serviceToken: provider.serviceToken,
   resourceType: "Custom::PayMatesPrismaMigrate",
-  properties: { ImageTag: image.imageTag, DatabaseEndpoint: database.clusterEndpoint.hostname }
+  properties: { ImageTag: image.imageTag, DatabaseResourceArn: database.clusterArn }
 });
-migration.node.addDependency(database, databaseSg, functionSg, migrateFn);
-databaseSecret.grantRead(migrateFn).applyBefore(migration);
+migration.node.addDependency(database, migrateFn);
+database.grantDataApiAccess(migrateFn).applyBefore(migration);
 
-const integrationFn = new lambda.DockerImageFunction(stack, "IntegrationEgress", {
+new lambda.DockerImageFunction(stack, "IntegrationEgress", {
   architecture: lambda.Architecture.ARM_64,
   code: lambda.DockerImageCode.fromEcr(image.repository, {
     tagOrDigest: image.imageTag,
@@ -239,15 +204,13 @@ const reminderQueue = new sqs.Queue(stack, "PersonalReminderQueue", {
 const applicationIntegrationEnvironment = {
   ...lambdaEnvironment,
   API_WEB_ORIGIN: webUrl,
-  DATABASE_POOL_MAX: "2",
-  INTEGRATION_FUNCTION_NAME: integrationFn.functionName,
   INTEGRATIONS_SECRET_ARN: integrationsSecret.secretArn,
   RECEIPT_IMAGE_BUCKET: documents.bucketName,
   PAYMATES_PERSONAL_REMINDER_QUEUE: reminderQueue.queueUrl,
 };
 
 const apiFn = new lambda.DockerImageFunction(stack, "Api", {
-  ...lambdaNetwork,
+  architecture: lambda.Architecture.ARM_64,
   code: lambda.DockerImageCode.fromEcr(image.repository, { tagOrDigest: image.imageTag }),
   environment: applicationIntegrationEnvironment,
   memorySize: 1024,
@@ -255,15 +218,14 @@ const apiFn = new lambda.DockerImageFunction(stack, "Api", {
   reservedConcurrentExecutions: 10,
   logGroup: new logs.LogGroup(stack, "ApiLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
-databaseSecret.grantRead(apiFn);
+database.grantDataApiAccess(apiFn);
 integrationsSecret.grantRead(apiFn);
-integrationFn.grantInvoke(apiFn);
-apiFn.node.addDependency(migration, documentsEndpoint, ...ipv6Routes);
+apiFn.node.addDependency(migration);
 documents.grantReadWrite(apiFn, "receipts/*");
 reminderQueue.grantSendMessages(apiFn);
 
 const jobsFn = new lambda.DockerImageFunction(stack, "PayMatesJobs", {
-  ...lambdaNetwork,
+  architecture: lambda.Architecture.ARM_64,
   code: lambda.DockerImageCode.fromEcr(image.repository, {
     tagOrDigest: image.imageTag, cmd: ["apps/api/dist/lambda.jobsHandler"],
   }),
@@ -273,15 +235,14 @@ const jobsFn = new lambda.DockerImageFunction(stack, "PayMatesJobs", {
   reservedConcurrentExecutions: 3,
   logGroup: new logs.LogGroup(stack, "JobsLogs", { retention: logs.RetentionDays.ONE_MONTH }),
 });
-databaseSecret.grantRead(jobsFn);
+database.grantDataApiAccess(jobsFn);
 integrationsSecret.grantRead(jobsFn);
-integrationFn.grantInvoke(jobsFn);
 documents.grantReadWrite(jobsFn, "receipts/*");
 documents.grantReadWrite(jobsFn, "payment-qr/*");
 jobsFn.addEventSource(new eventSources.SqsEventSource(reminderQueue, {
   batchSize: 1, maxConcurrency: 2, reportBatchItemFailures: true,
 }));
-jobsFn.node.addDependency(migration, documentsEndpoint, ...ipv6Routes);
+jobsFn.node.addDependency(migration);
 apiFn.node.addDependency(jobsFn);
 
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {

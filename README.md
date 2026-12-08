@@ -232,32 +232,26 @@ flowchart TB
         SM["Secrets Manager"]
         SQS["SQS · Hàng đợi nhắc cá nhân"]
         DLQ["SQS · Dead-letter queue"]
-        EGRESS["Lambda tích hợp<br/>Ngoài VPC"]
+        API["Lambda API · Hono"]
+        JOB["Lambda worker"]
+        MIG["Lambda migration"]
+        DATA_API["RDS Data API"]
 
         subgraph VPC["VPC · Hai Availability Zone"]
-            subgraph APP["Subnet ứng dụng"]
-                API["Lambda API · Hono"]
-                JOB["Lambda worker"]
-                MIG["Lambda migration"]
-                OUTBOUND["Egress-only Internet Gateway<br/>HTTPS qua IPv6"]
-            end
-            subgraph DATA["Subnet database"]
-                DB[("Aurora PostgreSQL 17<br/>Serverless v2")]
-            end
+            DB[("Aurora PostgreSQL 17<br/>Serverless v2")]
         end
 
         GW --> API
-        API -->|TLS| DB
-        JOB -->|TLS| DB
-        MIG -->|Áp dụng migration qua TLS| DB
-        API --> OUTBOUND
-        JOB --> OUTBOUND
-        MIG -->|Đọc secret database| OUTBOUND
-        OUTBOUND --> SM
-        API -->|S3 Gateway Endpoint| S3
-        JOB -->|S3 Gateway Endpoint| S3
-        OUTBOUND -->|Đưa tác vụ vào hàng đợi| SQS
-        OUTBOUND -->|Gọi Lambda| EGRESS
+        API -->|HTTPS| DATA_API
+        JOB -->|HTTPS| DATA_API
+        MIG -->|Áp dụng migration| DATA_API
+        DATA_API --> DB
+        DATA_API -->|Secret database| SM
+        API -->|Cấu hình tích hợp| SM
+        JOB -->|Cấu hình tích hợp| SM
+        API --> S3
+        JOB --> S3
+        API -->|Đưa tác vụ vào hàng đợi| SQS
         SQS -->|Kích hoạt worker| JOB
         SQS -->|Quá số lần nhận| DLQ
     end
@@ -266,13 +260,14 @@ flowchart TB
     USER -->|HTTPS| GW
     USER -.->|Xem ảnh qua URL ký| S3
     USER <-->|WebRTC| OPENAI
-    EGRESS -->|HTTPS| OPENAI
-    EGRESS -->|HTTPS| ZALO
+    API -->|HTTPS| OPENAI
+    API -->|HTTPS| ZALO
+    JOB -->|HTTPS| ZALO
     ZALO -->|Webhook| AMP
     AMP -->|Chuyển tiếp webhook| GW
 ```
 
-Hai subnet ứng dụng cho Lambda gọi API AWS qua HTTPS IPv6 đi ra. Aurora nằm trong subnet database cô lập, có một writer, lưu backup 7 ngày, tự giảm về 0 ACU sau 10 phút không có kết nối và có thể tăng đến 2 ACU. Secrets Manager lưu cấu hình server. Lambda tích hợp gọi các endpoint OpenAI và Zalo đã được khai báo trong code. [IPv6 outbound cho Lambda](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html#configuration-vpc-ipv6)
+Lambda API, worker và migration chạy ngoài VPC. Chúng truy cập Aurora qua RDS Data API bằng IAM và ARN của secret database. Aurora nằm trong subnet riêng, có một writer, lưu backup 7 ngày, tự giảm về 0 ACU sau 10 phút không có kết nối và có thể tăng đến 2 ACU. API và worker dùng kết nối mặc định của Lambda để gọi AWS, OpenAI và Zalo. [RDS Data API](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html)
 
 Tài nguyên vận hành gồm ECR cho image Lambda, CloudWatch Logs cho log, IAM cho quyền truy cập, SSM Parameter Store cho dải IP liên kết Zalo thủ công và CloudFormation cho triển khai stack. Trang preview hỗ trợ đăng ký và đăng nhập qua IPv4 hoặc IPv6. Các thao tác workspace áp dụng kiểm tra quyền của API.
 
@@ -352,7 +347,7 @@ Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provide
 - Để bật tích hợp, cập nhật secret JSON từ output `IntegrationsSecretArn`. Trợ lý thoại cần `"OPENAI_REALTIME_ENABLED": "true"` và `OPENAI_API_KEY`. Có thể cấu hình thêm `OPENAI_REALTIME_MODEL`, `OPENAI_REALTIME_VOICE`, `OPENAI_REALTIME_SPEED`, `OPENAI_LLM_MODEL` và `OPENAI_TRANSCRIBE_MODEL`. Lambda đọc lại secret ở lần cold start tiếp theo.
 - API nhận ảnh OCR, ảnh hóa đơn và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Bucket riêng tư `DocumentsBucketName` lưu ảnh hóa đơn và ảnh VietQR. Ứng dụng cấp URL ký có thời hạn để xem ảnh. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 - SQS kích hoạt Lambda worker khi người dùng yêu cầu gửi lời nhắc thanh toán cá nhân hoặc khi một lượt tải ảnh hóa đơn thành công đưa tác vụ dọn ảnh nháp hết hạn vào hàng đợi.
-- Egress-only Internet Gateway và S3 Gateway Endpoint không có phí theo giờ. Các dịch vụ AWS vẫn có phí riêng. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Giá IPv6 outbound](https://docs.aws.amazon.com/vpc/latest/userguide/egress-only-internet-gateway.html)
+- Data API tính theo mức sử dụng. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Giá Aurora và Data API](https://aws.amazon.com/rds/aurora/pricing/)
 
 ### Nhắc thanh toán qua Zalo Bot
 
