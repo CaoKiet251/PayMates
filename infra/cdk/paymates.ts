@@ -43,9 +43,7 @@ const vpc = new ec2.Vpc(stack, "Vpc", {
 const applicationSubnets = { subnetGroupName: "Application" };
 const functionSg = new ec2.SecurityGroup(stack, "LambdaSecurityGroup", { vpc, allowAllOutbound: false });
 const databaseSg = new ec2.SecurityGroup(stack, "DatabaseSecurityGroup", { vpc, allowAllOutbound: false });
-const endpointsSg = new ec2.SecurityGroup(stack, "EndpointsSecurityGroup", { vpc, allowAllOutbound: false });
 functionSg.connections.allowTo(databaseSg, ec2.Port.tcp(5432));
-functionSg.connections.allowTo(endpointsSg, ec2.Port.tcp(443));
 functionSg.addEgressRule(ec2.Peer.anyIpv6(), ec2.Port.tcp(443), "Outbound HTTPS to AWS dual-stack APIs");
 
 const vpcIpv6 = new ec2.CfnVPCCidrBlock(stack, "VpcIpv6", {
@@ -69,17 +67,8 @@ const ipv6Routes = appSubnets.map((subnet, index) => {
   return route;
 });
 
-const endpointOptions = { subnets: applicationSubnets, securityGroups: [endpointsSg], open: false, privateDnsEnabled: true };
-const secretsEndpoint = vpc.addInterfaceEndpoint("SecretsManagerEndpoint", {
-  ...endpointOptions, service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER
-});
-const invokeEndpoint = vpc.addInterfaceEndpoint("LambdaEndpoint", {
-  ...endpointOptions, service: ec2.InterfaceVpcEndpointAwsService.LAMBDA
-});
-
-const queueEndpoint = vpc.addInterfaceEndpoint("SqsEndpoint", { ...endpointOptions, service: ec2.InterfaceVpcEndpointAwsService.SQS });
 const documentsEndpoint = vpc.addGatewayEndpoint("DocumentsS3Endpoint", { service: ec2.GatewayVpcEndpointAwsService.S3, subnets: [applicationSubnets] });
-functionSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS to AWS services routed by isolated subnets");
+functionSg.addEgressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(443), "HTTPS to S3 through the IPv4 gateway endpoint");
 
 const databaseName = "paymates";
 const databaseSecret = new rds.DatabaseSecret(stack, "DatabaseCredentials", { username: "paymates_admin" });
@@ -168,6 +157,7 @@ const image = new ecr.DockerImageAsset(stack, "LambdaImage", {
 });
 const lambdaEnvironment = {
   NODE_ENV: "production",
+  PAYMATES_AWS_DUALSTACK: "true",
   DATABASE_NAME: databaseName,
   DATABASE_HOST: database.clusterEndpoint.hostname,
   DATABASE_PORT: database.clusterEndpoint.port.toString(),
@@ -205,7 +195,7 @@ const migration = new CustomResource(stack, "RunMigrations", {
   resourceType: "Custom::PayMatesPrismaMigrate",
   properties: { ImageTag: image.imageTag, DatabaseEndpoint: database.clusterEndpoint.hostname }
 });
-migration.node.addDependency(database, databaseSg, functionSg, endpointsSg, secretsEndpoint, migrateFn);
+migration.node.addDependency(database, databaseSg, functionSg, migrateFn);
 databaseSecret.grantRead(migrateFn).applyBefore(migration);
 
 const integrationFn = new lambda.DockerImageFunction(stack, "IntegrationEgress", {
@@ -246,7 +236,7 @@ const apiFn = new lambda.DockerImageFunction(stack, "Api", {
 databaseSecret.grantRead(apiFn);
 integrationsSecret.grantRead(apiFn);
 integrationFn.grantInvoke(apiFn);
-apiFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint, ...ipv6Routes);
+apiFn.node.addDependency(migration, documentsEndpoint, ...ipv6Routes);
 documents.grantReadWrite(apiFn, "receipts/*");
 reminderQueue.grantSendMessages(apiFn);
 
@@ -269,7 +259,7 @@ documents.grantReadWrite(jobsFn, "payment-qr/*");
 jobsFn.addEventSource(new eventSources.SqsEventSource(reminderQueue, {
   batchSize: 1, maxConcurrency: 2, reportBatchItemFailures: true,
 }));
-jobsFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint, ...ipv6Routes);
+jobsFn.node.addDependency(migration, documentsEndpoint, ...ipv6Routes);
 apiFn.node.addDependency(jobsFn);
 
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {

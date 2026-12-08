@@ -1,7 +1,7 @@
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { z } from "zod";
 
-const secrets = new SecretsManagerClient({});
+const secrets = new SecretsManagerClient({ useDualstackEndpoint: process.env.PAYMATES_AWS_DUALSTACK === "true" });
 
 export async function readSecret<T>(arn: string | undefined, schema: z.ZodType<T>) {
   if (!arn) throw new Error("Missing Secrets Manager ARN");

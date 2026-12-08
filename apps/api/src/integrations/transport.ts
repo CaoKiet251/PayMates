@@ -14,7 +14,7 @@ interface ProviderResponse {
   body: string;
 }
 
-const lambda = new LambdaClient({ maxAttempts: 1 });
+const lambda = new LambdaClient({ maxAttempts: 1, useDualstackEndpoint: process.env.PAYMATES_AWS_DUALSTACK === "true" });
 
 export async function integrationFetch(url: string, init: RequestInit): Promise<Response> {
   const functionName = process.env.INTEGRATION_FUNCTION_NAME;

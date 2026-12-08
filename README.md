@@ -232,15 +232,14 @@ flowchart TB
         SM["Secrets Manager"]
         SQS["SQS · Hàng đợi nhắc cá nhân"]
         DLQ["SQS · Dead-letter queue"]
-        RULE["EventBridge · Bảo trì định kỳ"]
         EGRESS["Lambda tích hợp<br/>Ngoài VPC"]
 
-        subgraph VPC["VPC cô lập · Hai Availability Zone"]
+        subgraph VPC["VPC · Hai Availability Zone"]
             subgraph APP["Subnet ứng dụng"]
                 API["Lambda API · Hono"]
                 JOB["Lambda worker"]
                 MIG["Lambda migration"]
-                ENDPOINTS["VPC endpoints<br/>Lambda, Secrets Manager, SQS, S3"]
+                OUTBOUND["Egress-only Internet Gateway<br/>HTTPS qua IPv6"]
             end
             subgraph DATA["Subnet database"]
                 DB[("Aurora PostgreSQL 17<br/>Serverless v2")]
@@ -251,16 +250,16 @@ flowchart TB
         API -->|TLS| DB
         JOB -->|TLS| DB
         MIG -->|Áp dụng migration qua TLS| DB
-        API --> ENDPOINTS
-        JOB --> ENDPOINTS
-        MIG -->|Đọc secret database| ENDPOINTS
-        ENDPOINTS --> SM
-        ENDPOINTS -->|Gateway endpoint| S3
-        ENDPOINTS -->|Đưa lượt nhắc vào hàng đợi| SQS
-        ENDPOINTS -->|Gọi Lambda qua PrivateLink| EGRESS
+        API --> OUTBOUND
+        JOB --> OUTBOUND
+        MIG -->|Đọc secret database| OUTBOUND
+        OUTBOUND --> SM
+        API -->|S3 Gateway Endpoint| S3
+        JOB -->|S3 Gateway Endpoint| S3
+        OUTBOUND -->|Đưa tác vụ vào hàng đợi| SQS
+        OUTBOUND -->|Gọi Lambda| EGRESS
         SQS -->|Kích hoạt worker| JOB
         SQS -->|Quá số lần nhận| DLQ
-        RULE -->|Mỗi 15 phút| JOB
     end
 
     USER -->|HTTPS| AMP
@@ -273,7 +272,7 @@ flowchart TB
     AMP -->|Chuyển tiếp webhook| GW
 ```
 
-VPC có subnet cô lập trên hai Availability Zone, với 0 NAT Gateway và 0 Internet Gateway. Aurora có một writer, lưu backup 7 ngày, tự giảm về 0 ACU sau 10 phút không có kết nối và có thể tăng đến 2 ACU. Secrets Manager lưu cấu hình server. Lambda tích hợp gọi các endpoint OpenAI và Zalo đã được khai báo trong code. [AWS Lambda PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html)
+Hai subnet ứng dụng cho Lambda gọi API AWS qua HTTPS IPv6 đi ra. Aurora nằm trong subnet database cô lập, có một writer, lưu backup 7 ngày, tự giảm về 0 ACU sau 10 phút không có kết nối và có thể tăng đến 2 ACU. Secrets Manager lưu cấu hình server. Lambda tích hợp gọi các endpoint OpenAI và Zalo đã được khai báo trong code. [IPv6 outbound cho Lambda](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html#configuration-vpc-ipv6)
 
 Tài nguyên vận hành gồm ECR cho image Lambda, CloudWatch Logs cho log, IAM cho quyền truy cập, SSM Parameter Store cho dải IP liên kết Zalo thủ công và CloudFormation cho triển khai stack. Trang preview hỗ trợ đăng ký và đăng nhập qua IPv4 hoặc IPv6. Các thao tác workspace áp dụng kiểm tra quyền của API.
 
@@ -352,8 +351,8 @@ Stack `PayMatesCI` từ `infra/cdk/github-actions.yml` dùng GitHub OIDC provide
 
 - Để bật tích hợp, cập nhật secret JSON từ output `IntegrationsSecretArn`. Trợ lý thoại cần `"OPENAI_REALTIME_ENABLED": "true"` và `OPENAI_API_KEY`. Có thể cấu hình thêm `OPENAI_REALTIME_MODEL`, `OPENAI_REALTIME_VOICE`, `OPENAI_REALTIME_SPEED`, `OPENAI_LLM_MODEL` và `OPENAI_TRANSCRIBE_MODEL`. Lambda đọc lại secret ở lần cold start tiếp theo.
 - API nhận ảnh OCR, ảnh hóa đơn và tệp ghi âm qua multipart. Trên AWS Preview, giới hạn mỗi tệp là 4 MiB để chừa chỗ cho Base64 và metadata trong giới hạn 6 MB của Lambda. Bucket riêng tư `DocumentsBucketName` lưu ảnh hóa đơn và ảnh VietQR. Ứng dụng cấp URL ký có thời hạn để xem ảnh. [Giới hạn Lambda](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
-- Lambda xử lý nhắc thanh toán cá nhân qua SQS. EventBridge chạy mỗi 15 phút để dọn ảnh hóa đơn chưa gắn và đưa lại các lượt nhắc đang chờ vào hàng đợi.
-- Ba interface endpoint cho Secrets Manager, Lambda và SQS trên hai Availability Zone tính phí theo giờ và theo dữ liệu. S3 dùng gateway endpoint. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Chi phí PrivateLink](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc-endpoints.html#vpc-endpoint-billing)
+- SQS kích hoạt Lambda worker khi người dùng yêu cầu gửi lời nhắc thanh toán cá nhân hoặc khi một lượt tải ảnh hóa đơn thành công đưa tác vụ dọn ảnh nháp hết hạn vào hàng đợi.
+- Egress-only Internet Gateway và S3 Gateway Endpoint không có phí theo giờ. Các dịch vụ AWS vẫn có phí riêng. Khi Aurora tạm dừng, phần lưu trữ và backup vẫn có thể phát sinh phí. `cdk destroy -c allowedCidr="$PREVIEW_CIDR"` tạo snapshot Aurora và giữ bucket S3 cùng secret database. [Giá IPv6 outbound](https://docs.aws.amazon.com/vpc/latest/userguide/egress-only-internet-gateway.html)
 
 ### Nhắc thanh toán qua Zalo Bot
 
