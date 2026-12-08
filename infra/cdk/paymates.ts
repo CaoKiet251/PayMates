@@ -82,6 +82,7 @@ const database = new rds.DatabaseCluster(stack, "Database", {
   serverlessV2MinCapacity: 0,
   serverlessV2MaxCapacity: 2,
   serverlessV2AutoPauseDuration: Duration.minutes(10),
+  enableDataApi: true,
   credentials: rds.Credentials.fromSecret(databaseSecret),
   defaultDatabaseName: databaseName,
   storageEncrypted: true,
