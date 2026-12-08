@@ -4,18 +4,19 @@ import { databaseUrl, readSecret } from "./config/aws.js";
 
 async function initializeEnvironment() {
   if (process.env.DATABASE_SECRET_ARN) {
+    const integrationsArn = process.env.INTEGRATIONS_SECRET_ARN;
     const [url, integrations] = await Promise.all([
-      databaseUrl(new URLSearchParams({
+      process.env.DATABASE_RESOURCE_ARN ? undefined : databaseUrl(new URLSearchParams({
         sslmode: "verify-full",
         sslrootcert: "/var/task/rds-ca.pem",
         // End idle sessions even when Lambda freezes the pool's eviction timer.
         options: "-c idle_session_timeout=60000"
       })),
-      readSecret(process.env.INTEGRATIONS_SECRET_ARN, z.record(z.string(), z.string()))
+      integrationsArn ? readSecret(integrationsArn, z.record(z.string(), z.string())) : undefined
     ]);
-    process.env.DATABASE_URL = url;
+    if (url) process.env.DATABASE_URL = url;
     for (const key of ["OPENAI_API_KEY", "OPENAI_LLM_MODEL", "OPENAI_LLM_SERVICE_TIER", "OPENAI_TRANSCRIBE_MODEL", "OPENAI_MAX_AUDIO_BYTES", "OPENAI_REALTIME_ENABLED", "OPENAI_REALTIME_MODEL", "OPENAI_REALTIME_VOICE", "OPENAI_REALTIME_SPEED", "ZALO_BOT_TOKEN", "ZALO_WEBHOOK_SECRET"]) {
-      if (integrations[key]) process.env[key] = integrations[key];
+      if (integrations?.[key]) process.env[key] = integrations[key];
     }
   }
 

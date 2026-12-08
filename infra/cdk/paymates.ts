@@ -172,6 +172,27 @@ const lambdaNetwork = {
   architecture: lambda.Architecture.ARM_64
 };
 
+const dataApiEnvironment = {
+  DATABASE_RESOURCE_ARN: database.clusterArn,
+  DATABASE_SECRET_ARN: database.secret!.secretArn,
+};
+const shadow = new lambda.DockerImageFunction(stack, "DataApiShadow", {
+  ...lambdaNetwork,
+  code: lambda.DockerImageCode.fromEcr(image.repository, { tagOrDigest: image.imageTag }),
+  environment: {
+    NODE_ENV: "production",
+    PAYMATES_AWS_DUALSTACK: "true",
+    DATABASE_NAME: "paymates_data_api_shadow",
+    ...dataApiEnvironment,
+  },
+  memorySize: 1024,
+  timeout: Duration.seconds(29),
+  reservedConcurrentExecutions: 2,
+  logGroup: new logs.LogGroup(stack, "DataApiShadowLogs", { retention: logs.RetentionDays.ONE_WEEK }),
+});
+database.grantDataApiAccess(shadow);
+shadow.node.addDependency(...ipv6Routes);
+
 const migrateFn = new lambda.DockerImageFunction(stack, "Migrate", {
   ...lambdaNetwork,
   code: lambda.DockerImageCode.fromEcr(image.repository, {

@@ -16,9 +16,25 @@ interface ProviderResponse {
 
 const lambda = new LambdaClient({ maxAttempts: 1, useDualstackEndpoint: process.env.PAYMATES_AWS_DUALSTACK === "true" });
 
+function integrationUrl(destination: string) {
+  const url = URL.parse(destination);
+  if (!url || url.username || url.password || url.search || url.hash) {
+    throw new Error("Invalid integration destination");
+  }
+  const openai = url.origin === "https://api.openai.com" &&
+    ["/v1/responses", "/v1/audio/transcriptions", "/v1/realtime/client_secrets"].includes(url.pathname);
+  const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/(?:sendMessage|sendPhoto)$/.test(url.pathname);
+  if (!openai && !zalo) throw new Error("Unsupported integration destination");
+  return { url, openai };
+}
+
 export async function integrationFetch(url: string, init: RequestInit): Promise<Response> {
   const functionName = process.env.INTEGRATION_FUNCTION_NAME;
-  if (!functionName) return fetch(url, init);
+  if (!functionName) {
+    integrationUrl(url);
+    const deadline = AbortSignal.timeout(20_000);
+    return fetch(url, { ...init, redirect: "error", signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline });
+  }
 
   const request = new Request(url, init);
   const binary = typeof init.body !== "string";
@@ -40,16 +56,7 @@ export async function integrationFetch(url: string, init: RequestInit): Promise<
 }
 
 export async function handler(request: ProviderRequest): Promise<ProviderResponse> {
-  const url = URL.parse(request.url);
-  if (!url || url.username || url.password || url.search || url.hash) {
-    throw new Error("Invalid integration destination");
-  }
-  const openai = url.origin === "https://api.openai.com" &&
-    ["/v1/responses", "/v1/audio/transcriptions", "/v1/realtime/client_secrets"].includes(url.pathname);
-  const zalo = url.origin === "https://bot-api.zaloplatforms.com" && /^\/bot[^/]+\/(?:sendMessage|sendPhoto)$/.test(url.pathname);
-  if (!openai && !zalo) {
-    throw new Error("Unsupported integration destination");
-  }
+  const { url, openai } = integrationUrl(request.url);
 
   try {
     const headers = new Headers();

@@ -14,7 +14,8 @@ const EnvironmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   HOST: z.string().default("0.0.0.0"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  DATABASE_URL: z.string().min(1).optional(),
+  DATABASE_RESOURCE_ARN: z.string().min(1).optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().positive().optional(),
   API_WEB_ORIGIN: z.url().optional(),
   OPENAI_API_KEY: z.string().trim().transform((value) => value || undefined).optional(),
@@ -26,6 +27,8 @@ const EnvironmentSchema = z.object({
   OPENAI_REALTIME_SPEED: z.coerce.number().min(0.25).max(1.5).default(1),
   OPENAI_TRANSCRIBE_MODEL: z.string().default("gpt-transcribe"),
   OPENAI_MAX_AUDIO_BYTES: z.coerce.number().int().positive().default(25 * 1024 * 1024)
+}).refine((config) => config.DATABASE_RESOURCE_ARN || config.DATABASE_URL, {
+  path: ["DATABASE_URL"], message: "Set DATABASE_URL or configure RDS Data API",
 });
 
 export const env = EnvironmentSchema.parse(process.env);

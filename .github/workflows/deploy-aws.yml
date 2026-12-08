@@ -53,7 +53,7 @@ jobs:
           npm ci
           npm run typecheck
           npm run db:validate
-          node --import tsx --test apps/api/test/openai.test.ts apps/web/test/*.test.ts
+          node --import tsx --test apps/api/test/data-api.test.ts apps/api/test/openai.test.ts apps/web/test/*.test.ts
           node --test scripts/register-zalo-webhook.test.mjs
       - name: Apply migrations and check the API with PostgreSQL and S3
         env:
