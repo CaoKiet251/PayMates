@@ -1,6 +1,6 @@
 import { isIPv4 } from "node:net";
 import {
-  App, ArnFormat, CfnOutput, CfnParameter, CustomResource, Duration, RemovalPolicy, SecretValue,
+  App, ArnFormat, CfnOutput, CfnParameter, CustomResource, Duration, Fn, RemovalPolicy, SecretValue,
   Stack, aws_amplify as amplify, aws_apigateway as apigateway, aws_ec2 as ec2,
   aws_ecr_assets as ecr, aws_iam as iam, aws_lambda as lambda, aws_logs as logs,
   aws_lambda_event_sources as eventSources, aws_sqs as sqs,
@@ -46,6 +46,28 @@ const databaseSg = new ec2.SecurityGroup(stack, "DatabaseSecurityGroup", { vpc, 
 const endpointsSg = new ec2.SecurityGroup(stack, "EndpointsSecurityGroup", { vpc, allowAllOutbound: false });
 functionSg.connections.allowTo(databaseSg, ec2.Port.tcp(5432));
 functionSg.connections.allowTo(endpointsSg, ec2.Port.tcp(443));
+functionSg.addEgressRule(ec2.Peer.anyIpv6(), ec2.Port.tcp(443), "Outbound HTTPS to AWS dual-stack APIs");
+
+const vpcIpv6 = new ec2.CfnVPCCidrBlock(stack, "VpcIpv6", {
+  vpcId: vpc.vpcId, amazonProvidedIpv6CidrBlock: true,
+});
+const ipv6Gateway = new ec2.CfnEgressOnlyInternetGateway(stack, "Ipv6Outbound", { vpcId: vpc.vpcId });
+const appSubnets = vpc.selectSubnets(applicationSubnets).subnets;
+const appIpv6Cidrs = Fn.cidr(Fn.select(0, vpc.vpcIpv6CidrBlocks), appSubnets.length, "64");
+const ipv6Routes = appSubnets.map((subnet, index) => {
+  // Associate IPv6 with the existing subnet so its IPv4 network stays in place.
+  const cidr = new ec2.CfnSubnetCidrBlock(stack, `ApplicationIpv6${index + 1}`, {
+    subnetId: subnet.subnetId, ipv6CidrBlock: Fn.select(index, appIpv6Cidrs),
+  });
+  cidr.addResourceDependency(vpcIpv6);
+  const route = new ec2.CfnRoute(stack, `ApplicationIpv6Outbound${index + 1}`, {
+    routeTableId: subnet.routeTable.routeTableId,
+    destinationIpv6CidrBlock: "::/0",
+    egressOnlyInternetGatewayId: ipv6Gateway.ref,
+  });
+  route.addResourceDependency(cidr);
+  return route;
+});
 
 const endpointOptions = { subnets: applicationSubnets, securityGroups: [endpointsSg], open: false, privateDnsEnabled: true };
 const secretsEndpoint = vpc.addInterfaceEndpoint("SecretsManagerEndpoint", {
@@ -154,6 +176,7 @@ const lambdaEnvironment = {
 const lambdaNetwork = {
   vpc,
   vpcSubnets: applicationSubnets,
+  ipv6AllowedForDualStack: true,
   securityGroups: [functionSg],
   architecture: lambda.Architecture.ARM_64
 };
@@ -172,6 +195,7 @@ const migrateFn = new lambda.DockerImageFunction(stack, "Migrate", {
   timeout: Duration.minutes(5),
   logGroup: new logs.LogGroup(stack, "MigrationLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
+migrateFn.node.addDependency(...ipv6Routes);
 const provider = new cr.Provider(stack, "MigrationProvider", {
   onEventHandler: migrateFn,
   logGroup: new logs.LogGroup(stack, "MigrationProviderLogs", { retention: logs.RetentionDays.ONE_MONTH })
@@ -222,7 +246,7 @@ const apiFn = new lambda.DockerImageFunction(stack, "Api", {
 databaseSecret.grantRead(apiFn);
 integrationsSecret.grantRead(apiFn);
 integrationFn.grantInvoke(apiFn);
-apiFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint);
+apiFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint, ...ipv6Routes);
 documents.grantReadWrite(apiFn, "receipts/*");
 reminderQueue.grantSendMessages(apiFn);
 
@@ -245,7 +269,7 @@ documents.grantReadWrite(jobsFn, "payment-qr/*");
 jobsFn.addEventSource(new eventSources.SqsEventSource(reminderQueue, {
   batchSize: 1, maxConcurrency: 2, reportBatchItemFailures: true,
 }));
-jobsFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint);
+jobsFn.node.addDependency(migration, invokeEndpoint, queueEndpoint, documentsEndpoint, ...ipv6Routes);
 apiFn.node.addDependency(jobsFn);
 
 const api = new apigateway.LambdaRestApi(stack, "Gateway", {
