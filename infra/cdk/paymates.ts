@@ -162,6 +162,14 @@ const lambdaEnvironment = {
   DATABASE_SECRET_ARN: database.secret!.secretArn,
 };
 
+function detachLegacyVpc(fn: lambda.DockerImageFunction) {
+  const resource = fn.node.defaultChild as lambda.CfnFunction;
+  // Clear IPv6 and the VPC attachment together during the in-place update.
+  resource.vpcConfig = { ipv6AllowedForDualStack: false, securityGroupIds: [], subnetIds: [] };
+  // Lambda needs its existing permissions until it has deleted the old ENIs.
+  fn.role?.addManagedPolicy(iam.ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSLambdaVPCAccessExecutionRole"));
+}
+
 const migrateFn = new lambda.DockerImageFunction(stack, "Migrate", {
   architecture: lambda.Architecture.ARM_64,
   code: lambda.DockerImageCode.fromEcr(image.repository, {
@@ -173,6 +181,7 @@ const migrateFn = new lambda.DockerImageFunction(stack, "Migrate", {
   timeout: Duration.minutes(5),
   logGroup: new logs.LogGroup(stack, "MigrationLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
+detachLegacyVpc(migrateFn);
 const provider = new cr.Provider(stack, "MigrationProvider", {
   onEventHandler: migrateFn,
   logGroup: new logs.LogGroup(stack, "MigrationProviderLogs", { retention: logs.RetentionDays.ONE_MONTH })
@@ -218,6 +227,7 @@ const apiFn = new lambda.DockerImageFunction(stack, "Api", {
   reservedConcurrentExecutions: 10,
   logGroup: new logs.LogGroup(stack, "ApiLogs", { retention: logs.RetentionDays.ONE_MONTH })
 });
+detachLegacyVpc(apiFn);
 database.grantDataApiAccess(apiFn);
 integrationsSecret.grantRead(apiFn);
 apiFn.node.addDependency(migration);
@@ -235,6 +245,7 @@ const jobsFn = new lambda.DockerImageFunction(stack, "PayMatesJobs", {
   reservedConcurrentExecutions: 3,
   logGroup: new logs.LogGroup(stack, "JobsLogs", { retention: logs.RetentionDays.ONE_MONTH }),
 });
+detachLegacyVpc(jobsFn);
 database.grantDataApiAccess(jobsFn);
 integrationsSecret.grantRead(jobsFn);
 documents.grantReadWrite(jobsFn, "receipts/*");
